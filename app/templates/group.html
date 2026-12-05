@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}{{ g.name }}{% endblock %}
+{% block content %}
+<a class="back" href="/groups">{{ ui.icon('back', 'i-sm') }}Groups</a>
+<div class="page-head"><div><h1>{{ g.name }}</h1>{% if g.description %}<p>{{ g.description }}</p>{% endif %}</div></div>
+
+<div class="actions" style="margin-bottom: var(--s5)">
+  <a class="btn btn-primary" href="/groups/{{ g.id }}/print" target="_blank">{{ ui.icon('print', 'i-sm') }}Print checklist</a>
+  <a class="btn" href="/groups/{{ g.id }}/labels" target="_blank">{{ ui.icon('labels', 'i-sm') }}Print labels</a>
+  <a class="btn btn-quiet" href="/groups/{{ g.id }}/export.csv">{{ ui.icon('download', 'i-sm') }}Download CSV</a>
+</div>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>{{ year }} cards</h2>
+    <span class="actions">
+      <a class="icon-btn" href="?year={{ year - 1 }}" aria-label="{{ year - 1 }}">{{ ui.icon('back') }}</a>
+      <a class="icon-btn" href="?year={{ year + 1 }}" aria-label="{{ year + 1 }}">{{ ui.icon('forward') }}</a>
+    </span>
+  </div>
+  {% if rows %}
+  <div class="panel-body" style="padding-bottom: var(--s2)">
+    <div class="facts"><span>{{ ui.icon('sent') }}{{ sent }} of {{ rows|length }} sent</span><span>{{ ui.icon('inbox') }}{{ received }} received</span></div>
+    <div class="progress" aria-hidden="true"><span style="width: {{ (100 * sent / rows|length)|round }}%"></span></div>
+  </div>
+  <table class="tracker">
+    <thead><tr><th>Envelope</th><th title="Sent">{{ ui.icon('sent', 'i-sm') }}<span class="sr-only">Sent</span></th><th title="Received">{{ ui.icon('inbox', 'i-sm') }}<span class="sr-only">Received</span></th><th title="They sent you a card in {{ year - 1 }}">{{ year - 1 }}</th><th><span class="sr-only">Remove</span></th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      {% set l = log.get(r.h.id) %}{% set p = prev.get(r.h.id) %}
+      <tr>
+        <td><a class="envelope-name" href="/households/{{ r.h.id }}">{{ mailing_name(r.h) }}</a>
+          {% if not r.addr %}<div class="small text-warn">No address</div>{% endif %}</td>
+        <td><input type="checkbox" data-h="{{ r.h.id }}" data-f="sent" {% if l and l.sent %}checked{% endif %} aria-label="Sent to {{ mailing_name(r.h) }}"></td>
+        <td><input type="checkbox" data-h="{{ r.h.id }}" data-f="received" {% if l and l.received %}checked{% endif %} aria-label="Received from {{ mailing_name(r.h) }}"></td>
+        <td class="muted">{% if p and p.received %}{{ ui.icon('check', 'i-sm') }}<span class="sr-only">Sent one in {{ year - 1 }}</span>{% endif %}</td>
+        <td><form method="post" action="/groups/{{ g.id }}/remove/{{ r.h.id }}">
+          <button class="icon-btn" aria-label="Remove {{ mailing_name(r.h) }} from {{ g.name }}">{{ ui.icon('x', 'i-sm') }}</button></form></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}{{ ui.empty('No one in this group yet. Add households below.') }}{% endif %}
+
+  {% if non_members %}
+  <details class="disclose" {% if not rows %}open{% endif %}><summary>Add households</summary>
+    <div class="disclose-body">
+      <form method="post" action="/groups/{{ g.id }}/add" class="form">
+        <input type="search" placeholder="Filter" aria-label="Filter households" oninput="for (const l of this.form.querySelectorAll('label.chip')) l.hidden = !l.textContent.toLowerCase().includes(this.value.toLowerCase())">
+        <div class="chips">{% for h in non_members %}<label class="chip"><input type="checkbox" name="households" value="{{ h.id }}">{{ ui.icon('check') }}{{ h.name }}</label>{% endfor %}</div>
+        <div class="actions"><button class="btn btn-primary">Add selected</button></div>
+      </form>
+    </div>
+  </details>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <details class="disclose"><summary>Rename or delete group</summary>
+    <div class="disclose-body form">
+      <form method="post" action="/groups/{{ g.id }}/edit" class="form">
+        <div class="field"><label for="gn">Name</label><input id="gn" name="name" value="{{ g.name }}" required></div>
+        <div class="field"><label for="gd">Description</label><input id="gd" name="description" value="{{ g.description or '' }}"></div>
+        <div class="actions"><button class="btn btn-primary">Save group</button></div>
+      </form>
+      <form method="post" action="/groups/{{ g.id }}/delete" onsubmit="return confirm('Delete {{ g.name }}? The households stay.')">
+        <p class="small muted">Deleting the group keeps every household in it.</p>
+        <button class="btn btn-danger">Delete group</button></form>
+    </div>
+  </details>
+</section>
+
+<script>
+for (const cb of document.querySelectorAll('.tracker input[type=checkbox]')) {
+  cb.addEventListener('change', async () => {
+    const body = new URLSearchParams({household_id: cb.dataset.h, field: cb.dataset.f, year: '{{ year }}', value: cb.checked ? '1' : '0'});
+    const r = await fetch('/groups/{{ g.id }}/log', {method: 'POST', body});
+    if (!r.ok) { cb.checked = !cb.checked; alert('That change didn’t save. Check your connection and try again.'); }
+  });
+}
+</script>
+{% endblock %}

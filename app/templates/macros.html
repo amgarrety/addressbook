@@ -1,0 +1,71 @@
+{% macro icon(name, cls='') -%}
+<svg class="i {{ cls }}" aria-hidden="true"><use href="#i-{{ name }}"/></svg>
+{%- endmacro %}
+
+{% macro stamp(h, size='', muted=False) -%}
+{% set letter, n = stamp_of(h) %}
+<span class="stamp stamp-{{ n }} {{ 'stamp-lg' if size == 'lg' }} {{ 'is-muted' if muted }}" aria-hidden="true"><span class="stamp-paper"><span>{{ letter }}</span></span></span>
+{%- endmacro %}
+
+{% macro month_select(name, selected=None, required=False, label='Month') -%}
+<select name="{{ name }}" {% if required %}required{% endif %} aria-label="{{ label }}">
+  <option value="">Month</option>
+  {% for n in ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'] %}
+  <option value="{{ loop.index }}" {% if selected == loop.index %}selected{% endif %}>{{ n }}</option>
+  {% endfor %}
+</select>
+{%- endmacro %}
+
+{% macro date_fields(prefix, m=None, d=None, y=None, required=False) -%}
+<div class="field-row date">
+  {{ month_select(prefix ~ 'month', m, required) }}
+  <input name="{{ prefix }}day" type="number" inputmode="numeric" min="1" max="31" placeholder="Day" aria-label="Day" value="{{ d or '' }}" {% if required %}required{% endif %}>
+  <input name="{{ prefix }}year" type="number" inputmode="numeric" min="1900" max="2100" placeholder="Year" aria-label="Year (optional)" value="{{ y or '' }}">
+</div>
+{%- endmacro %}
+
+{% macro address_fields(a=None) -%}
+<div class="field"><label>Street address</label>
+  <input name="line1" autocomplete="off" value="{{ a.line1 or '' if a }}"></div>
+<div class="field"><label>Apt, suite, unit <span class="hint">optional</span></label>
+  <input name="line2" autocomplete="off" value="{{ a.line2 or '' if a }}"></div>
+<div class="field-row city">
+  <div class="field"><label>City</label><input name="city" value="{{ a.city or '' if a }}"></div>
+  <div class="field"><label>State</label><input name="state" maxlength="20" value="{{ a.state or '' if a }}"></div>
+  <div class="field"><label>ZIP</label><input name="postal_code" inputmode="numeric" value="{{ a.postal_code or '' if a }}"></div>
+</div>
+<div class="field-row">
+  <div class="field"><label>Country</label><input name="country" value="{{ (a.country or 'USA') if a else 'USA' }}"></div>
+  <div class="field"><label>Note <span class="hint">optional</span></label><input name="notes" placeholder="Winter address" value="{{ a.notes or '' if a }}"></div>
+</div>
+{%- endmacro %}
+
+{% macro group_chips(groups, checked_attr=None) -%}
+<div class="chips">
+  {% for g in groups %}
+  <label class="chip"><input type="checkbox" name="groups" value="{{ g.id }}" {% if checked_attr and g[checked_attr] %}checked{% endif %}>{{ icon('check') }}{{ g.name }}</label>
+  {% endfor %}
+</div>
+{%- endmacro %}
+
+{% macro empty(text, action_url=None, action_label=None) -%}
+<div class="empty"><p>{{ text }}</p>{% if action_url %}<a class="btn btn-primary" href="{{ action_url }}">{{ icon('plus') }}{{ action_label }}</a>{% endif %}</div>
+{%- endmacro %}
+
+{% macro address_capture() -%}
+<div class="capture" data-capture>
+  <div class="actions">
+    <label class="btn">{{ icon('camera', 'i-sm') }}Scan a label
+      <input type="file" accept="image/*" capture="environment" data-capture-photo class="sr-only"></label>
+    <button type="button" class="btn btn-quiet" data-capture-toggle aria-expanded="false">{{ icon('clipboard', 'i-sm') }}Paste an address</button>
+  </div>
+  <div class="capture-paste" data-capture-pane hidden>
+    <label class="field"><span class="label">Address text</span>
+    <textarea rows="4" data-capture-text placeholder="Jane Smith&#10;123 Main St Apt 4B&#10;York, PA 17403"></textarea></label>
+    <div class="actions"><button type="button" class="btn btn-sm" data-capture-parse>Fill in the fields</button></div>
+  </div>
+  <p class="capture-status hint" data-capture-status role="status" aria-live="polite"></p>
+  <ul class="capture-notes" data-capture-notes hidden></ul>
+  <div class="capture-suggestions" data-capture-sugg hidden></div>
+</div>
+{%- endmacro %}

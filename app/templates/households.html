@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Households{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ 'Archived households' if archived else 'Households' }}</h1>
+  <a class="btn btn-primary" href="/households/new">{{ ui.icon('plus') }}Add</a>
+</div>
+
+<form action="/households" class="field" style="margin-bottom: var(--s4)">
+  <input name="q" type="search" value="{{ q }}" placeholder="Search names, streets, cities" aria-label="Search" {% if search or q %}autofocus{% endif %}>
+  <input type="hidden" name="archived" value="{{ archived }}">
+</form>
+
+<section class="panel">
+  {% if items %}
+  <ul class="rows">
+  {% for it in items %}
+    {% set people = it.members|selectattr('kind', 'equalto', 'person')|map(attribute='first_name')|list %}
+    {% set pets = it.members|selectattr('kind', 'equalto', 'pet')|map(attribute='first_name')|list %}
+    <li><a class="row" href="/households/{{ it.h.id }}">
+      {{ ui.stamp(it.h, muted=archived) }}
+      <span class="row-main">
+        <span class="row-title">{{ it.h.name }}</span>
+        <span class="facts">
+          {% if people %}<span>{{ people|join(', ') }}</span>{% endif %}
+          {% if pets %}<span>{{ ui.icon('paw') }}{{ pets|join(', ') }}</span>{% endif %}
+          {% if it.addr %}<span>{{ ui.icon('pin') }}{{ it.addr.city or it.addr.line1 }}{{ ', ' ~ it.addr.state if it.addr.state }}</span>
+          {% else %}<span class="text-warn">{{ ui.icon('alert') }}No address</span>{% endif %}
+        </span>
+      </span>
+    </a></li>
+  {% endfor %}
+  </ul>
+  {% elif q %}{{ ui.empty('No one matches “' ~ q ~ '”. Search covers names, maiden names, streets and cities.') }}
+  {% elif archived %}{{ ui.empty('No archived households.') }}
+  {% else %}{{ ui.empty('Start with one household, then add its people and pets.', '/households/new', 'Add household') }}{% endif %}
+</section>
+<p class="small"><a href="/households?archived={{ 0 if archived else 1 }}">{{ 'Back to active households' if archived else 'View archived households' }}</a></p>
+{% endblock %}

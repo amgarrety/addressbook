@@ -1,0 +1,912 @@
+import asyncio
+import csv
+import io
+import json
+import os
+import re
+import sqlite3
+import tempfile
+import threading
+from contextlib import asynccontextmanager
+from datetime import date
+from urllib.parse import quote, urlparse
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.middleware.sessions import SessionMiddleware
+
+from . import addrparse, check, logic, notify, ocr, streets, usps
+from .auth import check_password, ensure_initial_user, get_secret, hash_password, throttle
+from .db import DB_PATH, get_db, init_db
+from .ics import FEEDS, build_calendar
+
+HERE = os.path.dirname(__file__)
+BASE_URL = os.environ.get("BASE_URL", "").rstrip("/")
+COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "1") == "1"
+PUBLIC_PATHS = ("/login", "/static/", "/calendar.ics", "/healthz")
+
+init_db()
+ensure_initial_user()
+ICS_TOKEN = get_secret("ics_token", "ICS_TOKEN")
+
+
+@asynccontextmanager
+async def lifespan(app):
+    tasks = [asyncio.create_task(notify.scheduler()), asyncio.create_task(usps.worker())]
+    yield
+    for t in tasks:
+        t.cancel()
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+templates = Jinja2Templates(directory=os.path.join(HERE, "templates"))
+templates.env.globals.update(
+    person_name=logic.person_name, short_name=logic.short_name, format_address=logic.format_address,
+    mailing_name=logic.mailing_name, fmt_md=logic.fmt_md, stamp_of=logic.stamp_of, this_year=lambda: date.today().year,
+)
+app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
+
+
+# ---------- middleware: auth + same-origin check on writes ----------
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    path = request.url.path
+    if request.method == "POST":
+        origin = request.headers.get("origin") or request.headers.get("referer")
+        if origin and urlparse(origin).netloc != request.headers.get("host"):
+            return PlainTextResponse("Cross-origin request blocked", status_code=403)
+    if not path.startswith(PUBLIC_PATHS) and not request.session.get("uid"):
+        nxt = path + (f"?{request.url.query}" if request.url.query else "")
+        dest = f"/login?next={quote(nxt)}" if request.method == "GET" and path != "/" else "/login"
+        return RedirectResponse(dest, status_code=303)
+    return await call_next(request)
+
+
+# Added after `guard` so it wraps it (outermost) and the session is available inside.
+app.add_middleware(SessionMiddleware, secret_key=get_secret("session_secret", "SECRET_KEY"),
+                   session_cookie="people_session", max_age=60 * 60 * 24 * 30,
+                   same_site="lax", https_only=COOKIE_SECURE)
+
+
+# ---------- helpers ----------
+
+def val(form, key):
+    v = form.get(key)
+    v = v.strip() if isinstance(v, str) else v
+    return v or None
+
+
+def num(form, key):
+    v = val(form, key)
+    try:
+        return int(v) if v is not None else None
+    except ValueError:
+        return None
+
+
+def render(request, name, **ctx):
+    ctx["flash"] = request.session.pop("flash", None)
+    ctx["user"] = request.session.get("username")
+    return templates.TemplateResponse(request, name, ctx)
+
+
+def go(url, request=None, msg=None, error=False):
+    if request is not None and msg:
+        request.session["flash"] = {"text": msg, "error": error}
+    return RedirectResponse(url, status_code=303)
+
+
+def one(db, sql, *args):
+    row = db.execute(sql, args).fetchone()
+    if row is None:
+        raise HTTPException(404)
+    return row
+
+
+def client_ip(request):
+    return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "?")
+
+
+def group_rows(db, group_id, include_archived=False):
+    """Households in a group with their current address and active members."""
+    hs = db.execute(
+        f"""SELECT h.* FROM households h JOIN group_members g ON g.household_id = h.id
+            WHERE g.group_id = ? {'' if include_archived else 'AND h.archived = 0'}
+            ORDER BY h.name COLLATE NOCASE""", (group_id,)).fetchall()
+    rows = []
+    for h in hs:
+        addr = db.execute("SELECT * FROM addresses WHERE household_id = ? AND is_current = 1",
+                          (h["id"],)).fetchone()
+        members = db.execute("SELECT * FROM members WHERE household_id = ? AND archived = 0 "
+                             "ORDER BY kind, sort_order, id", (h["id"],)).fetchall()
+        rows.append({"h": h, "addr": addr, "members": members})
+    return rows
+
+
+# ---------- auth ----------
+
+@app.get("/healthz")
+def healthz():
+    return {"ok": True}
+
+
+def safe_next(nxt: str | None) -> str:
+    """Only same-site paths, so the login page can't be used to bounce someone elsewhere."""
+    return nxt if nxt and nxt.startswith("/") and not nxt.startswith(("//", "/\\")) else "/"
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, next: str = "/"):
+    with get_db() as db:
+        no_users = db.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
+    return render(request, "login.html", no_users=no_users, next=safe_next(next))
+
+
+@app.post("/login")
+async def login(request: Request):
+    ip = client_ip(request)
+    form = await request.form()
+    back = "/login?next=" + quote(safe_next(form.get("next")))
+    if throttle.locked(ip):
+        return go(back, request, "Too many failed attempts. Try again in 15 minutes.", error=True)
+    username = (val(form, "username") or "").lower()
+    with get_db() as db:
+        u = db.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+    if not u or not check_password(form.get("password", ""), u["password_hash"]):
+        throttle.fail(ip)
+        return go(back, request, "Wrong username or password.", error=True)
+    throttle.clear(ip)
+    request.session.clear()
+    request.session.update(uid=u["id"], username=u["username"])
+    # Keep a "#scan=..." fragment from the iPhone Shortcut across sign-in (fragments never reach the server otherwise).
+    frag = str(form.get("frag") or "")
+    frag = frag if frag.startswith("#scan=") and len(frag) < 8000 else ""
+    return go(safe_next(form.get("next")) + frag)
+
+
+@app.post("/logout")
+def logout(request: Request):
+    request.session.clear()
+    return go("/login")
+
+
+# ---------- dashboard & search ----------
+
+@app.get("/", response_class=HTMLResponse)
+def dashboard(request: Request):
+    with get_db() as db:
+        events = logic.upcoming_events(db, date.today(), 45)
+        counts = {
+            "households": db.execute("SELECT COUNT(*) FROM households WHERE archived = 0").fetchone()[0],
+            "people": db.execute("SELECT COUNT(*) FROM members m JOIN households h ON h.id=m.household_id "
+                                 "WHERE m.archived=0 AND h.archived=0 AND kind='person'").fetchone()[0],
+            "pets": db.execute("SELECT COUNT(*) FROM members m JOIN households h ON h.id=m.household_id "
+                               "WHERE m.archived=0 AND h.archived=0 AND kind='pet'").fetchone()[0],
+        }
+        no_address = db.execute(
+            """SELECT h.* FROM households h WHERE h.archived = 0 AND NOT EXISTS
+               (SELECT 1 FROM addresses a WHERE a.household_id = h.id AND a.is_current = 1)
+               ORDER BY h.name COLLATE NOCASE""").fetchall()
+        review = db.execute(
+            """SELECT h.*, a.usps_status, a.usps_suggestion FROM addresses a JOIN households h ON h.id = a.household_id
+               WHERE h.archived = 0 AND a.is_current = 1
+                 AND (a.usps_suggestion IS NOT NULL OR a.usps_status IN ('N', 'S', 'D', 'none'))
+               ORDER BY h.name COLLATE NOCASE""").fetchall()
+    return render(request, "dashboard.html", events=events, counts=counts, no_address=no_address, review=review)
+
+
+@app.get("/households", response_class=HTMLResponse)
+def households(request: Request, q: str = "", archived: int = 0, search: int = 0):
+    like = f"%{q.strip()}%"
+    with get_db() as db:
+        rows = db.execute(
+            """SELECT DISTINCT h.* FROM households h
+               LEFT JOIN members m ON m.household_id = h.id
+               LEFT JOIN addresses a ON a.household_id = h.id
+               WHERE h.archived = ? AND (? = '%%' OR h.name LIKE ? OR h.mailing_name LIKE ?
+                 OR m.first_name LIKE ? OR m.last_name LIKE ? OR m.maiden_name LIKE ? OR m.nickname LIKE ?
+                 OR a.city LIKE ? OR a.line1 LIKE ?)
+               ORDER BY h.name COLLATE NOCASE""",
+            (archived, like, like, like, like, like, like, like, like, like)).fetchall()
+        items = []
+        for h in rows:
+            members = db.execute("SELECT * FROM members WHERE household_id=? AND archived=0 "
+                                 "ORDER BY kind, sort_order, id", (h["id"],)).fetchall()
+            addr = db.execute("SELECT * FROM addresses WHERE household_id=? AND is_current=1",
+                              (h["id"],)).fetchone()
+            items.append({"h": h, "members": members, "addr": addr})
+    return render(request, "households.html", items=items, q=q, archived=archived, search=search)
+
+
+# ---------- households ----------
+
+@app.get("/households/new", response_class=HTMLResponse)
+def household_new_page(request: Request):
+    with get_db() as db:
+        groups = db.execute("SELECT * FROM groups ORDER BY name COLLATE NOCASE").fetchall()
+    return render(request, "household_new.html", groups=groups)
+
+
+@app.post("/households/new")
+async def household_new(request: Request):
+    """One-screen quick add: household, first person, address, groups."""
+    form = await request.form()
+    name = val(form, "name")
+    if not name:
+        return go("/households/new", request, "Household name is required.", error=True)
+    with get_db() as db:
+        cur = db.execute("INSERT INTO households(name, mailing_name, notes) VALUES (?,?,?)",
+                         (name, val(form, "mailing_name"), val(form, "household_notes")))
+        hid = cur.lastrowid
+        if val(form, "line1"):
+            db.execute("""INSERT INTO addresses(household_id, line1, line2, city, state, postal_code,
+                          country, is_current, start_date, notes) VALUES (?,?,?,?,?,?,?,1,?,?)""",
+                       (hid, val(form, "line1"), val(form, "line2"), val(form, "city"),
+                        val(form, "state"), val(form, "postal_code"), val(form, "country") or "USA",
+                        date.today().isoformat(), val(form, "notes")))
+            usps.queue(db, db.execute("SELECT last_insert_rowid()").fetchone()[0])
+        for gid in form.getlist("groups"):
+            db.execute("INSERT OR IGNORE INTO group_members VALUES (?, ?)", (int(gid), hid))
+    return go(f"/households/{hid}", request, "Household added. Add people and pets below.")
+
+
+@app.get("/households/{hid}", response_class=HTMLResponse)
+def household_detail(request: Request, hid: int):
+    with get_db() as db:
+        h = one(db, "SELECT * FROM households WHERE id = ?", hid)
+        members = db.execute("SELECT * FROM members WHERE household_id=? ORDER BY archived, kind, "
+                             "sort_order, id", (hid,)).fetchall()
+        addresses = db.execute("SELECT * FROM addresses WHERE household_id=? "
+                               "ORDER BY is_current DESC, COALESCE(end_date, '9999') DESC, id DESC",
+                               (hid,)).fetchall()
+        dates = db.execute("""SELECT d.*, m.first_name, m.last_name FROM important_dates d
+                              LEFT JOIN members m ON m.id = d.member_id WHERE d.household_id=?
+                              ORDER BY d.month, d.day""", (hid,)).fetchall()
+        groups = db.execute("""SELECT g.*, EXISTS(SELECT 1 FROM group_members gm WHERE gm.group_id=g.id
+                               AND gm.household_id=?) AS member FROM groups g ORDER BY g.name COLLATE NOCASE""",
+                            (hid,)).fetchall()
+        cards = db.execute("""SELECT c.*, g.name AS group_name FROM card_log c JOIN groups g ON g.id=c.group_id
+                              WHERE c.household_id=? AND (c.sent=1 OR c.received=1)
+                              ORDER BY c.year DESC, g.name""", (hid,)).fetchall()
+    suggestions = {a["id"]: json.loads(a["usps_suggestion"]) for a in addresses if a["usps_suggestion"]}
+    return render(request, "household.html", h=h, members=members, addresses=addresses,
+                  dates=dates, groups=groups, cards=cards, suggestions=suggestions,
+                  usps_on=usps.configured(), dpv=usps.DPV_MEANING)
+
+
+@app.post("/households/{hid}/edit")
+async def household_edit(request: Request, hid: int):
+    form = await request.form()
+    if not val(form, "name"):
+        return go(f"/households/{hid}", request, "Name is required.", error=True)
+    with get_db() as db:
+        db.execute("UPDATE households SET name=?, mailing_name=?, notes=?, updated_at=CURRENT_TIMESTAMP "
+                   "WHERE id=?", (val(form, "name"), val(form, "mailing_name"), val(form, "notes"), hid))
+    return go(f"/households/{hid}", request, "Saved.")
+
+
+@app.post("/households/{hid}/archive")
+async def household_archive(request: Request, hid: int):
+    form = await request.form()
+    flag = 1 if form.get("archived") == "1" else 0
+    with get_db() as db:
+        db.execute("UPDATE households SET archived=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (flag, hid))
+    return go(f"/households/{hid}", request, "Household archived." if flag else "Household restored.")
+
+
+@app.post("/households/{hid}/delete")
+async def household_delete(request: Request, hid: int):
+    form = await request.form()
+    with get_db() as db:
+        h = one(db, "SELECT * FROM households WHERE id=?", hid)
+        if form.get("confirm") != h["name"]:
+            return go(f"/households/{hid}", request, "Type the household name exactly to delete it.", error=True)
+        db.execute("DELETE FROM households WHERE id=?", (hid,))
+    return go("/households", request, f"Deleted {h['name']}.")
+
+
+@app.post("/households/{hid}/groups")
+async def household_groups(request: Request, hid: int):
+    form = await request.form()
+    with get_db() as db:
+        db.execute("DELETE FROM group_members WHERE household_id=?", (hid,))
+        for gid in form.getlist("groups"):
+            db.execute("INSERT OR IGNORE INTO group_members VALUES (?, ?)", (int(gid), hid))
+    return go(f"/households/{hid}", request, "Groups updated.")
+
+
+# ---------- members (people & pets) ----------
+
+MEMBER_FIELDS = ("kind", "first_name", "middle_name", "last_name", "maiden_name", "nickname", "species",
+                 "email", "phone", "notes")
+
+
+def member_values(form):
+    v = {k: val(form, k) for k in MEMBER_FIELDS}
+    v["kind"] = "pet" if v["kind"] == "pet" else "person"
+    v["birth_month"], v["birth_day"], v["birth_year"] = num(form, "birth_month"), num(form, "birth_day"), num(form, "birth_year")
+    if not (v["birth_month"] and v["birth_day"]):
+        v["birth_month"] = v["birth_day"] = v["birth_year"] = None
+    return v
+
+
+@app.get("/households/{hid}/members/new", response_class=HTMLResponse)
+def member_new_page(request: Request, hid: int, kind: str = "person"):
+    with get_db() as db:
+        h = one(db, "SELECT * FROM households WHERE id=?", hid)
+    return render(request, "member_form.html", h=h, m=None, kind=kind)
+
+
+@app.post("/households/{hid}/members/new")
+async def member_new(request: Request, hid: int):
+    form = await request.form()
+    v = member_values(form)
+    if not v["first_name"]:
+        return go(f"/households/{hid}/members/new?kind={v['kind']}", request, "First name is required.", error=True)
+    with get_db() as db:
+        one(db, "SELECT id FROM households WHERE id=?", hid)
+        cols = ", ".join(v)
+        db.execute(f"INSERT INTO members(household_id, {cols}) VALUES (?, {', '.join('?' * len(v))})",
+                   (hid, *v.values()))
+    if form.get("another"):
+        return go(f"/households/{hid}/members/new?kind={v['kind']}", request, f"Added {v['first_name']}.")
+    return go(f"/households/{hid}", request, f"Added {v['first_name']}.")
+
+
+@app.get("/members/{mid}/edit", response_class=HTMLResponse)
+def member_edit_page(request: Request, mid: int):
+    with get_db() as db:
+        m = one(db, "SELECT * FROM members WHERE id=?", mid)
+        h = one(db, "SELECT * FROM households WHERE id=?", m["household_id"])
+        others = db.execute("SELECT * FROM households WHERE id != ? AND archived = 0 ORDER BY name COLLATE NOCASE",
+                            (h["id"],)).fetchall()
+    return render(request, "member_form.html", h=h, m=m, kind=m["kind"], others=others)
+
+
+@app.post("/members/{mid}/edit")
+async def member_edit(request: Request, mid: int):
+    form = await request.form()
+    v = member_values(form)
+    with get_db() as db:
+        m = one(db, "SELECT * FROM members WHERE id=?", mid)
+        if not v["first_name"]:
+            return go(f"/members/{mid}/edit", request, "First name is required.", error=True)
+        sets = ", ".join(f"{k}=?" for k in v)
+        db.execute(f"UPDATE members SET {sets} WHERE id=?", (*v.values(), mid))
+    return go(f"/households/{m['household_id']}", request, "Saved.")
+
+
+@app.post("/members/{mid}/archive")
+async def member_archive(request: Request, mid: int):
+    form = await request.form()
+    with get_db() as db:
+        m = one(db, "SELECT * FROM members WHERE id=?", mid)
+        if form.get("restore"):
+            db.execute("UPDATE members SET archived=0, archived_reason=NULL, archived_date=NULL WHERE id=?", (mid,))
+            msg = f"Restored {m['first_name']}."
+        else:
+            db.execute("UPDATE members SET archived=1, archived_reason=?, archived_date=? WHERE id=?",
+                       (val(form, "reason") or "Archived", val(form, "date") or date.today().isoformat(), mid))
+            msg = f"Archived {m['first_name']}."
+    return go(f"/households/{m['household_id']}", request, msg)
+
+
+@app.post("/members/{mid}/move")
+async def member_move(request: Request, mid: int):
+    """Move someone to another household (e.g. a kid moves out and starts their own)."""
+    form = await request.form()
+    with get_db() as db:
+        m = one(db, "SELECT * FROM members WHERE id=?", mid)
+        target = num(form, "household_id")
+        if not target and val(form, "new_household"):
+            target = db.execute("INSERT INTO households(name) VALUES (?)", (val(form, "new_household"),)).lastrowid
+        if not target:
+            return go(f"/members/{mid}/edit", request, "Pick a household or name a new one.", error=True)
+        one(db, "SELECT id FROM households WHERE id=?", target)
+        db.execute("UPDATE members SET household_id=? WHERE id=?", (target, mid))
+        db.execute("UPDATE important_dates SET household_id=? WHERE member_id=?", (target, mid))
+    return go(f"/households/{target}", request, f"Moved {m['first_name']}.")
+
+
+@app.post("/members/{mid}/delete")
+def member_delete(request: Request, mid: int):
+    with get_db() as db:
+        m = one(db, "SELECT * FROM members WHERE id=?", mid)
+        db.execute("DELETE FROM members WHERE id=?", (mid,))
+    return go(f"/households/{m['household_id']}", request, f"Deleted {m['first_name']}.")
+
+
+# ---------- addresses ----------
+
+ADDR_FIELDS = ("line1", "line2", "city", "state", "postal_code", "country", "notes")
+
+
+@app.post("/households/{hid}/addresses/new")
+async def address_new(request: Request, hid: int):
+    form = await request.form()
+    v = {k: val(form, k) for k in ADDR_FIELDS}
+    v["country"] = v["country"] or "USA"
+    if not v["line1"]:
+        return go(f"/households/{hid}", request, "Street address is required.", error=True)
+    today = date.today().isoformat()
+    with get_db() as db:
+        one(db, "SELECT id FROM households WHERE id=?", hid)
+        make_current = form.get("make_current") == "1"
+        if make_current:  # the old current address moves to history
+            db.execute("UPDATE addresses SET is_current=0, end_date=COALESCE(end_date, ?) "
+                       "WHERE household_id=? AND is_current=1", (today, hid))
+        aid = db.execute(f"INSERT INTO addresses(household_id, {', '.join(v)}, is_current, start_date) "
+                         f"VALUES (?, {', '.join('?' * len(v))}, ?, ?)",
+                         (hid, *v.values(), int(make_current), today)).lastrowid
+        usps.queue(db, aid)
+    return go(f"/households/{hid}", request,
+              "New address saved; the previous one moved to history." if make_current else "Address saved.")
+
+
+@app.post("/addresses/{aid}/edit")
+async def address_edit(request: Request, aid: int):
+    form = await request.form()
+    v = {k: val(form, k) for k in ADDR_FIELDS}
+    v["country"] = v["country"] or "USA"
+    with get_db() as db:
+        a = one(db, "SELECT * FROM addresses WHERE id=?", aid)
+        db.execute(f"UPDATE addresses SET {', '.join(f'{k}=?' for k in v)} WHERE id=?", (*v.values(), aid))
+        usps.queue(db, aid)
+    return go(f"/households/{a['household_id']}", request, "Address updated.")
+
+
+@app.post("/addresses/{aid}/usps")
+async def address_usps(request: Request, aid: int):
+    """Accept USPS's standard version, keep ours, or check again now."""
+    form = await request.form()
+    action = form.get("action")
+    with get_db() as db:
+        a = one(db, "SELECT * FROM addresses WHERE id=?", aid)
+        if action == "accept" and a["usps_suggestion"]:
+            std = json.loads(a["usps_suggestion"])
+            db.execute("""UPDATE addresses SET line1=?, line2=?, city=?, state=?, postal_code=?,
+                          usps_suggestion=NULL WHERE id=?""",
+                       (std["line1"], std["line2"] or None, std["city"], std["state"], std["postal_code"], aid))
+            msg = "Address updated to the USPS version."
+        elif action == "keep":
+            db.execute("UPDATE addresses SET usps_suggestion=NULL WHERE id=?", (aid,))
+            msg = "Kept your version."
+        else:
+            msg = None
+    if action == "recheck":
+        status = await run_in_threadpool(usps.check_saved, aid, False)
+        msg = ("USPS's hourly limit is used up. It will be checked again in the background."
+               if status == "rate-limited" else "Checked with USPS.")
+        if status == "rate-limited":
+            with get_db() as db:
+                usps.queue(db, aid)
+    return go(f"/households/{a['household_id']}", request, msg)
+
+
+@app.post("/addresses/{aid}/current")
+def address_make_current(request: Request, aid: int):
+    today = date.today().isoformat()
+    with get_db() as db:
+        a = one(db, "SELECT * FROM addresses WHERE id=?", aid)
+        db.execute("UPDATE addresses SET is_current=0, end_date=COALESCE(end_date, ?) "
+                   "WHERE household_id=? AND is_current=1", (today, a["household_id"]))
+        db.execute("UPDATE addresses SET is_current=1, end_date=NULL WHERE id=?", (aid,))
+    return go(f"/households/{a['household_id']}", request, "Current address changed.")
+
+
+@app.post("/addresses/{aid}/archive")
+def address_archive(request: Request, aid: int):
+    with get_db() as db:
+        a = one(db, "SELECT * FROM addresses WHERE id=?", aid)
+        db.execute("UPDATE addresses SET is_current=0, end_date=COALESCE(end_date, ?) WHERE id=?",
+                   (date.today().isoformat(), aid))
+    return go(f"/households/{a['household_id']}", request, "Address moved to history.")
+
+
+@app.post("/addresses/{aid}/delete")
+def address_delete(request: Request, aid: int):
+    with get_db() as db:
+        a = one(db, "SELECT * FROM addresses WHERE id=?", aid)
+        db.execute("DELETE FROM addresses WHERE id=?", (aid,))
+    return go(f"/households/{a['household_id']}", request, "Address deleted.")
+
+
+# ---------- important dates ----------
+
+@app.post("/households/{hid}/dates/new")
+async def date_new(request: Request, hid: int):
+    form = await request.form()
+    label, month, day = val(form, "label"), num(form, "month"), num(form, "day")
+    if not (label and month and day):
+        return go(f"/households/{hid}", request, "Label, month and day are required.", error=True)
+    with get_db() as db:
+        one(db, "SELECT id FROM households WHERE id=?", hid)
+        db.execute("INSERT INTO important_dates(household_id, member_id, label, month, day, year) "
+                   "VALUES (?,?,?,?,?,?)", (hid, num(form, "member_id"), label, month, day, num(form, "year")))
+    return go(f"/households/{hid}", request, "Date added.")
+
+
+@app.post("/dates/{did}/delete")
+def date_delete(request: Request, did: int):
+    with get_db() as db:
+        d = one(db, "SELECT * FROM important_dates WHERE id=?", did)
+        db.execute("DELETE FROM important_dates WHERE id=?", (did,))
+    return go(f"/households/{d['household_id']}", request, "Date removed.")
+
+
+# ---------- address capture: paste or photo ----------
+
+MAX_UPLOAD = 15 * 1024 * 1024
+
+
+@app.post("/api/parse-address")
+async def api_parse_address(request: Request):
+    form = await request.form()
+    parsed = addrparse.parse(str(form.get("text", ""))[:2000])
+    return await run_in_threadpool(check.enrich, parsed)
+
+
+@app.post("/api/scan-address")
+async def api_scan_address(request: Request):
+    form = await request.form()
+    photo = form.get("photo")
+    if photo is None or not hasattr(photo, "read"):
+        return JSONResponse({"error": "No photo was attached."}, status_code=400)
+    data = await photo.read(MAX_UPLOAD + 1)
+    if len(data) > MAX_UPLOAD:
+        return JSONResponse({"error": "That photo is over 15 MB. Try a smaller one."}, status_code=413)
+    try:
+        parsed = await run_in_threadpool(ocr.read_address, data)
+    except ocr.OCRError as e:
+        return JSONResponse({"error": str(e)}, status_code=422)
+    return await run_in_threadpool(check.enrich, parsed)
+
+
+# ---------- groups ----------
+
+@app.get("/groups", response_class=HTMLResponse)
+def groups_page(request: Request):
+    with get_db() as db:
+        groups = db.execute("""SELECT g.*, (SELECT COUNT(*) FROM group_members gm JOIN households h
+                               ON h.id=gm.household_id WHERE gm.group_id=g.id AND h.archived=0) AS n
+                               FROM groups g ORDER BY g.name COLLATE NOCASE""").fetchall()
+    return render(request, "groups.html", groups=groups)
+
+
+@app.post("/groups/new")
+async def group_new(request: Request):
+    form = await request.form()
+    name = val(form, "name")
+    if not name:
+        return go("/groups", request, "Group name is required.", error=True)
+    with get_db() as db:
+        try:
+            gid = db.execute("INSERT INTO groups(name, description) VALUES (?,?)",
+                             (name, val(form, "description"))).lastrowid
+        except sqlite3.IntegrityError:
+            return go("/groups", request, "A group with that name already exists.", error=True)
+    return go(f"/groups/{gid}", request, "Group created.")
+
+
+@app.get("/groups/{gid}", response_class=HTMLResponse)
+def group_detail(request: Request, gid: int, year: int | None = None):
+    year = year or date.today().year
+    with get_db() as db:
+        g = one(db, "SELECT * FROM groups WHERE id=?", gid)
+        rows = group_rows(db, gid)
+        log = {r["household_id"]: r for r in db.execute(
+            "SELECT * FROM card_log WHERE group_id=? AND year=?", (gid, year))}
+        prev = {r["household_id"]: r for r in db.execute(
+            "SELECT * FROM card_log WHERE group_id=? AND year=?", (gid, year - 1))}
+        non_members = db.execute("""SELECT * FROM households WHERE archived=0 AND id NOT IN
+                                    (SELECT household_id FROM group_members WHERE group_id=?)
+                                    ORDER BY name COLLATE NOCASE""", (gid,)).fetchall()
+    sent = sum(1 for r in log.values() if r["sent"])
+    received = sum(1 for r in log.values() if r["received"])
+    return render(request, "group.html", g=g, rows=rows, log=log, prev=prev, year=year,
+                  non_members=non_members, sent=sent, received=received)
+
+
+@app.post("/groups/{gid}/edit")
+async def group_edit(request: Request, gid: int):
+    form = await request.form()
+    with get_db() as db:
+        try:
+            db.execute("UPDATE groups SET name=?, description=? WHERE id=?",
+                       (val(form, "name"), val(form, "description"), gid))
+        except sqlite3.IntegrityError:
+            return go(f"/groups/{gid}", request, "A group with that name already exists.", error=True)
+    return go(f"/groups/{gid}", request, "Saved.")
+
+
+@app.post("/groups/{gid}/delete")
+def group_delete(request: Request, gid: int):
+    with get_db() as db:
+        db.execute("DELETE FROM groups WHERE id=?", (gid,))
+    return go("/groups", request, "Group deleted.")
+
+
+@app.post("/groups/{gid}/add")
+async def group_add(request: Request, gid: int):
+    form = await request.form()
+    with get_db() as db:
+        for hid in form.getlist("households"):
+            db.execute("INSERT OR IGNORE INTO group_members VALUES (?, ?)", (gid, int(hid)))
+    return go(f"/groups/{gid}", request, "Added to group.")
+
+
+@app.post("/groups/{gid}/remove/{hid}")
+def group_remove(request: Request, gid: int, hid: int):
+    with get_db() as db:
+        db.execute("DELETE FROM group_members WHERE group_id=? AND household_id=?", (gid, hid))
+    return go(f"/groups/{gid}", request, "Removed from group.")
+
+
+@app.post("/groups/{gid}/log")
+async def group_log(request: Request, gid: int):
+    """Toggle sent/received for one household and year. Returns JSON for the inline checkbox."""
+    form = await request.form()
+    hid, year, field = num(form, "household_id"), num(form, "year"), form.get("field")
+    if field not in ("sent", "received") or not hid or not year:
+        raise HTTPException(400)
+    value = 1 if form.get("value") == "1" else 0
+    with get_db() as db:
+        db.execute(f"""INSERT INTO card_log(group_id, household_id, year, {field}) VALUES (?,?,?,?)
+                       ON CONFLICT(group_id, household_id, year) DO UPDATE SET {field}=excluded.{field}""",
+                   (gid, hid, year, value))
+    return {"ok": True}
+
+
+@app.get("/groups/{gid}/print", response_class=HTMLResponse)
+def group_print(request: Request, gid: int):
+    with get_db() as db:
+        g = one(db, "SELECT * FROM groups WHERE id=?", gid)
+        rows = group_rows(db, gid)
+    return render(request, "group_print.html", g=g, rows=rows, today=date.today())
+
+
+@app.get("/groups/{gid}/labels", response_class=HTMLResponse)
+def group_labels(request: Request, gid: int, skip: int = 0):
+    """Avery 5160 / 8160 (30 per sheet). `skip` leaves blanks to reuse a partly used sheet."""
+    with get_db() as db:
+        g = one(db, "SELECT * FROM groups WHERE id=?", gid)
+        rows = [r for r in group_rows(db, gid) if r["addr"]]
+    labels = [None] * max(0, min(skip, 29)) + rows
+    pages = [labels[i:i + 30] for i in range(0, len(labels), 30)]
+    return templates.TemplateResponse(request, "labels.html", {"g": g, "pages": pages, "skip": skip})
+
+
+@app.get("/groups/{gid}/export.csv")
+def group_csv(gid: int):
+    with get_db() as db:
+        g = one(db, "SELECT * FROM groups WHERE id=?", gid)
+        rows = group_rows(db, gid)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Mailing name", "Household", "People", "Pets", "Address 1", "Address 2", "City", "State",
+                "ZIP", "Country", "Emails", "Phones"])
+    for r in rows:
+        a, ms = r["addr"], r["members"]
+        w.writerow([logic.mailing_name(r["h"]), r["h"]["name"],
+                    ", ".join(logic.short_name(m) for m in ms if m["kind"] == "person"),
+                    ", ".join(m["first_name"] for m in ms if m["kind"] == "pet"),
+                    *(a[k] if a else "" for k in ("line1", "line2", "city", "state", "postal_code", "country")),
+                    "; ".join(m["email"] for m in ms if m["email"]),
+                    "; ".join(m["phone"] for m in ms if m["phone"])])
+    fname = "".join(c if c.isalnum() else "_" for c in g["name"]) + ".csv"
+    return Response(buf.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+# ---------- reminders ----------
+
+@app.get("/reminders", response_class=HTMLResponse)
+def reminders_page(request: Request):
+    today = date.today()
+    with get_db() as db:
+        rs = db.execute("""SELECT r.*, g.name AS group_name FROM reminders r
+                           LEFT JOIN groups g ON g.id = r.group_id ORDER BY r.active DESC, r.month, r.day""").fetchall()
+        groups = db.execute("SELECT * FROM groups ORDER BY name COLLATE NOCASE").fetchall()
+    items = [{"r": r, "next": logic.next_occurrence(r["month"], r["day"], today, r["year"])} for r in rs]
+    return render(request, "reminders.html", items=items, groups=groups,
+                  feeds=[("Everything", f"{BASE_URL}/calendar.ics?token={ICS_TOKEN}")] +
+                        [(label.removeprefix("People: "), f"{BASE_URL}/calendar.ics?token={ICS_TOKEN}&only={k}")
+                         for k, label in FEEDS.items()],
+                  push_on=bool(notify.NTFY_URL or notify.WEBHOOK_URL))
+
+
+def reminder_values(form):
+    when = val(form, "date")  # YYYY-MM-DD from <input type=date>
+    try:
+        d = date.fromisoformat(when) if when else None
+    except ValueError:
+        d = None
+    return {"title": val(form, "title"), "notes": val(form, "notes"),
+            "month": d.month if d else None, "day": d.day if d else None,
+            "year": d.year if d and form.get("repeat") != "1" else None,
+            "lead_days": num(form, "lead_days") or 0, "group_id": num(form, "group_id")}
+
+
+@app.post("/reminders/new")
+async def reminder_new(request: Request):
+    v = reminder_values(await request.form())
+    if not (v["title"] and v["month"]):
+        return go("/reminders", request, "Title and date are required.", error=True)
+    with get_db() as db:
+        db.execute(f"INSERT INTO reminders({', '.join(v)}) VALUES ({', '.join('?' * len(v))})", tuple(v.values()))
+    return go("/reminders", request, "Reminder added.")
+
+
+@app.post("/reminders/{rid}/edit")
+async def reminder_edit(request: Request, rid: int):
+    form = await request.form()
+    v = reminder_values(form)
+    v["active"] = 1 if form.get("active") == "1" else 0
+    if not (v["title"] and v["month"]):
+        return go("/reminders", request, "Title and date are required.", error=True)
+    with get_db() as db:
+        db.execute(f"UPDATE reminders SET {', '.join(f'{k}=?' for k in v)} WHERE id=?", (*v.values(), rid))
+    return go("/reminders", request, "Reminder saved.")
+
+
+@app.post("/reminders/{rid}/delete")
+def reminder_delete(request: Request, rid: int):
+    with get_db() as db:
+        db.execute("DELETE FROM reminders WHERE id=?", (rid,))
+    return go("/reminders", request, "Reminder deleted.")
+
+
+@app.post("/reminders/test")
+async def reminder_test(request: Request):
+    if not (notify.NTFY_URL or notify.WEBHOOK_URL):
+        return go("/reminders", request, "Push isn't configured (set NTFY_URL or NOTIFY_WEBHOOK_URL).", error=True)
+    try:
+        await notify.send("People: test", "Test notification from people.garrety.net")
+    except Exception as e:
+        return go("/reminders", request, f"Test failed: {e}", error=True)
+    return go("/reminders", request, "Test notification sent.")
+
+
+@app.get("/calendar.ics")
+def calendar_feed(token: str = "", only: str = ""):
+    """All events, or ?only=birthdays|dates|reminders (comma-separated) for separate calendars."""
+    if token != ICS_TOKEN:
+        raise HTTPException(404)
+    kinds = [k for k in only.split(",") if k in FEEDS] or None
+    with get_db() as db:
+        body = build_calendar(db, BASE_URL, kinds)
+    return Response(body, media_type="text/calendar; charset=utf-8")
+
+
+# ---------- settings: users, password, backup ----------
+
+@app.get("/settings", response_class=HTMLResponse)
+def settings_page(request: Request):
+    with get_db() as db:
+        users = db.execute("SELECT id, username, created_at FROM users ORDER BY username").fetchall()
+        loaded = db.execute("SELECT * FROM street_states ORDER BY state").fetchall()
+        status_counts = dict(db.execute("""SELECT COALESCE(usps_status, 'unchecked'), COUNT(*) FROM addresses
+                                           WHERE is_current = 1 GROUP BY 1""").fetchall())
+    base_url = BASE_URL or str(request.base_url).rstrip("/")
+    return render(request, "settings.html", users=users, base_url=base_url, loaded=loaded,
+                  streets_progress=streets.progress_message(), streets_running=_streets_thread_alive(),
+                  usps_on=usps.configured(), usps_queued=usps.queued_count(), usps_used=usps.limiter.used(),
+                  usps_limit=usps.HOURLY_LIMIT, status_counts=status_counts)
+
+
+_streets_thread: threading.Thread | None = None
+
+
+def _streets_thread_alive() -> bool:
+    return _streets_thread is not None and _streets_thread.is_alive()
+
+
+@app.post("/settings/streets")
+async def streets_download(request: Request):
+    global _streets_thread
+    form = await request.form()
+    states = [s.strip().upper() for s in re.split(r"[,\s]+", str(form.get("states", ""))) if s.strip()]
+    bad = [s for s in states if s not in streets.STATE_FIPS]
+    if not states or bad:
+        return go("/settings", request, f"Use two-letter state codes, like PA, MD{'. Not recognized: ' + ', '.join(bad) if bad else ''}.", error=True)
+    if _streets_thread_alive():
+        return go("/settings", request, "A street download is already running.", error=True)
+    _streets_thread = threading.Thread(target=streets.load_states_job, args=(states,), daemon=True)
+    _streets_thread.start()
+    return go("/settings", request, f"Downloading street data for {', '.join(states)}. This page shows progress.")
+
+
+@app.post("/settings/streets/{state}/delete")
+def streets_delete(request: Request, state: str):
+    with get_db() as db:
+        db.execute("DELETE FROM streets WHERE state = ?", (state.upper(),))
+        db.execute("DELETE FROM street_states WHERE state = ?", (state.upper(),))
+    return go("/settings", request, f"Removed street data for {state.upper()}.")
+
+
+@app.post("/settings/usps/check-all")
+def usps_check_all(request: Request):
+    if not usps.configured():
+        return go("/settings", request, "Set USPS_CLIENT_ID and USPS_CLIENT_SECRET first.", error=True)
+    with get_db() as db:
+        n = usps.queue_all(db)
+    hours = max(1, round(n / 48 + 0.49))
+    return go("/settings", request, f"Queued {n} address{'es' if n != 1 else ''}. About {hours} hour{'s' if hours != 1 else ''} at USPS's rate limit."
+              if n else "Every current address has already been checked.")
+
+
+@app.post("/settings/password")
+async def change_password(request: Request):
+    form = await request.form()
+    new = form.get("new", "")
+    with get_db() as db:
+        u = one(db, "SELECT * FROM users WHERE id=?", request.session["uid"])
+        if not check_password(form.get("current", ""), u["password_hash"]):
+            return go("/settings", request, "Current password is wrong.", error=True)
+        if len(new) < 10:
+            return go("/settings", request, "Use at least 10 characters.", error=True)
+        db.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(new), u["id"]))
+    return go("/settings", request, "Password changed.")
+
+
+@app.post("/settings/users")
+async def add_user(request: Request):
+    form = await request.form()
+    username, pw = (val(form, "username") or "").lower(), form.get("password", "")
+    if not username or len(pw) < 10:
+        return go("/settings", request, "Username and a password of 10+ characters are required.", error=True)
+    with get_db() as db:
+        try:
+            db.execute("INSERT INTO users(username, password_hash) VALUES (?,?)", (username, hash_password(pw)))
+        except sqlite3.IntegrityError:
+            return go("/settings", request, "That username exists.", error=True)
+    return go("/settings", request, f"User {username} added.")
+
+
+@app.post("/settings/users/{uid}/delete")
+def delete_user(request: Request, uid: int):
+    if uid == request.session.get("uid"):
+        return go("/settings", request, "You can't delete yourself.", error=True)
+    with get_db() as db:
+        db.execute("DELETE FROM users WHERE id=?", (uid,))
+    return go("/settings", request, "User removed.")
+
+
+@app.get("/settings/backup")
+def backup():
+    """Consistent snapshot of the SQLite database via the online backup API."""
+    tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+    tmp.close()
+    src, dst = sqlite3.connect(DB_PATH), sqlite3.connect(tmp.name)
+    with dst:
+        src.backup(dst)
+    src.close()
+    dst.close()
+    from starlette.background import BackgroundTask
+    return FileResponse(tmp.name, filename=f"people-{date.today().isoformat()}.db",
+                        background=BackgroundTask(os.unlink, tmp.name))
+
+
+@app.get("/export/all.csv")
+def export_all():
+    with get_db() as db:
+        rows = db.execute(
+            """SELECT h.name AS household, h.mailing_name, m.kind, m.first_name, m.middle_name, m.last_name,
+                      m.maiden_name, m.nickname, m.species, m.birth_month, m.birth_day, m.birth_year,
+                      m.email, m.phone, m.archived, m.archived_reason,
+                      a.line1, a.line2, a.city, a.state, a.postal_code, a.country
+               FROM households h LEFT JOIN members m ON m.household_id = h.id
+               LEFT JOIN addresses a ON a.household_id = h.id AND a.is_current = 1
+               ORDER BY h.name COLLATE NOCASE, m.kind, m.id""").fetchall()
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    if rows:
+        w.writerow(rows[0].keys())
+    for r in rows:
+        w.writerow(list(r))
+    return Response(buf.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="people-export.csv"'})

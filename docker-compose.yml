@@ -1,0 +1,34 @@
+services:
+  people:
+    build: .
+    container_name: people
+    restart: unless-stopped
+    user: "99:100"                      # Unraid nobody:users; adjust elsewhere
+    ports:
+      - "8085:8000"                     # LAN access; the tunnel can also reach it by container name
+    volumes:
+      - /mnt/user/appdata/people:/data
+    environment:
+      TZ: America/New_York
+      BASE_URL: https://people.garrety.net
+      COOKIE_SECURE: "1"                # set "0" only if testing over plain http on the LAN
+      INITIAL_USERNAME: michael         # used only when no users exist; remove after first login
+      INITIAL_PASSWORD: change-me-now-please
+      # Push notifications (pick one or both):
+      # NTFY_URL: https://ntfy.sh/garrety-people-<random>
+      # NOTIFY_WEBHOOK_URL: http://192.168.50.100:8123/api/webhook/people-reminders
+      # USPS address checking (free app at developers.usps.com). Leave unset to turn it off.
+      USPS_CLIENT_ID: ${USPS_CLIENT_ID:-}
+      USPS_CLIENT_SECRET: ${USPS_CLIENT_SECRET:-}
+      # USPS_API_BASE: https://apis-tem.usps.com   # USPS's test environment, if your app is approved for it
+      NOTIFY_HOUR: "8"
+      BIRTHDAY_LEAD_DAYS: "3"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: people-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CF_TUNNEL_TOKEN}  # from Zero Trust > Networks > Tunnels
+    depends_on: [people]

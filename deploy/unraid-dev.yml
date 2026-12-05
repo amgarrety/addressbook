@@ -1,0 +1,49 @@
+# Development stack for Unraid: follows the main branch on GitHub and reloads on every change.
+#   people-dev-sync pulls the repo every 60 seconds into /mnt/user/appdata/people-dev-src.
+#   people-dev runs that code with --reload: Python changes restart the app; templates and CSS apply on refresh.
+# Rebuild this stack only when requirements.txt or the Dockerfile change.
+# No USPS, ntfy or webhook settings here on purpose: dev must not send alerts or use the USPS hourly quota.
+services:
+  people-dev:
+    build: /mnt/user/appdata/people-dev-src
+    image: people:dev
+    container_name: people-dev
+    restart: unless-stopped
+    user: "99:100"
+    ports:
+      - "8086:8000"
+    volumes:
+      - /mnt/user/appdata/people-dev-src/app:/srv/app
+      - /mnt/user/appdata/people-dev:/data
+    environment:
+      TZ: America/New_York
+      BASE_URL: http://192.168.50.10:8086
+      COOKIE_SECURE: "0"
+      INITIAL_USERNAME: michael
+      INITIAL_PASSWORD: ${DEV_PASSWORD:-change-me-dev-only}
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "/srv/app"]
+
+  people-dev-sync:
+    image: alpine/git:latest
+    container_name: people-dev-sync
+    restart: unless-stopped
+    user: "99:100"
+    environment:
+      HOME: /tmp
+    volumes:
+      - /mnt/user/appdata/people-dev-src:/repo
+    entrypoint:
+      - sh
+      - -c
+      - |
+        git config --global --add safe.directory /repo
+        while true; do
+          before=$$(git -C /repo rev-parse --short HEAD)
+          if git -C /repo pull --ff-only -q; then
+            after=$$(git -C /repo rev-parse --short HEAD)
+            [ "$$before" != "$$after" ] && echo "$$(date '+%F %T') updated $$before -> $$after"
+          else
+            echo "$$(date '+%F %T') pull failed (local edits in people-dev-src?)"
+          fi
+          sleep 60
+        done

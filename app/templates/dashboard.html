@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Home{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Coming up</h1>
+  <a class="btn btn-primary" href="/households/new">{{ ui.icon('plus') }}Add household</a>
+</div>
+
+<div class="stats">
+  <div class="stat"><b>{{ counts.households }}</b><span>households</span></div>
+  <div class="stat"><b>{{ counts.people }}</b><span>people</span></div>
+  <div class="stat"><b>{{ counts.pets }}</b><span>pets</span></div>
+</div>
+
+<section class="panel">
+  <div class="panel-head"><h2>Next 45 days</h2></div>
+  {% if events %}
+  <ul class="rows">
+    {% for e in events %}
+    {% set url = ('/groups/' ~ e.group_id) if e.kind == 'reminder' and e.group_id else ('/reminders' if e.kind == 'reminder' else '/households/' ~ e.household_id) %}
+    <li><a class="row" href="{{ url }}">
+      <span class="leaf {{ 'is-today' if e.in_days == 0 }}"><small>{{ e.date.strftime('%b') }}</small><b>{{ e.date.day }}</b></span>
+      <span class="row-main">
+        <span class="row-title">{{ e.label }}</span>
+        <span class="facts">
+          <span>{{ ui.icon({'reminder': 'todo', 'pet': 'paw', 'birthday': 'cake'}.get(e.kind, 'calendar')) }}{{ {'reminder': 'To-do', 'pet': 'Pet birthday', 'birthday': 'Birthday'}.get(e.kind, 'Date') }}</span>
+          <span>{% if e.in_days == 0 %}Today{% elif e.in_days == 1 %}Tomorrow{% else %}{{ e.date.strftime('%A') }}, in {{ e.in_days }} days{% endif %}</span>
+        </span>
+      </span>
+    </a></li>
+    {% endfor %}
+  </ul>
+  {% else %}{{ ui.empty('Nothing in the next 45 days. Birthdays and reminders show up here as they get close.') }}{% endif %}
+</section>
+
+{% if review %}
+<section class="panel">
+  <div class="panel-head"><h2>{{ ui.icon('groups') }}Addresses to review <span class="count">{{ review|length }}</span></h2></div>
+  <ul class="rows">
+    {% for h in review %}
+    <li><a class="row" href="/households/{{ h.id }}">{{ ui.stamp(h) }}<span class="row-main"><span class="row-title">{{ h.name }}</span>
+      <span class="row-sub">{% if h.usps_status == 'none' %}USPS couldn't find it{% elif h.usps_status == 'N' %}USPS can't confirm the house number{% elif h.usps_status in ('D', 'S') %}Apartment or unit number needs a look{% else %}USPS suggests its standard format{% endif %}</span></span>
+      <span class="row-end">{{ ui.icon('forward', 'i-sm') }}</span></a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if no_address %}
+<section class="panel">
+  <div class="panel-head"><h2>{{ ui.icon('alert') }}Missing an address <span class="count">{{ no_address|length }}</span></h2></div>
+  <ul class="rows">
+    {% for h in no_address %}
+    <li><a class="row" href="/households/{{ h.id }}">{{ ui.stamp(h) }}<span class="row-main"><span class="row-title">{{ h.name }}</span>
+      <span class="row-sub">Add an address so they appear on labels</span></span><span class="row-end">{{ ui.icon('edit', 'i-sm') }}</span></a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

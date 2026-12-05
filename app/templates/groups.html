@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Groups{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Groups</h1><p>Mailing and invite lists. Each one prints as a checklist or labels.</p></div></div>
+
+<section class="panel">
+  {% if groups %}
+  <ul class="rows">
+  {% for g in groups %}
+    <li><a class="row" href="/groups/{{ g.id }}">
+      <span class="row-icon">{{ ui.icon('groups') }}</span>
+      <span class="row-main"><span class="row-title">{{ g.name }}</span>
+        <span class="row-sub">{{ g.n }} household{{ 's' if g.n != 1 }}{% if g.description %}. {{ g.description }}{% endif %}</span></span>
+      <span class="row-end">{{ ui.icon('forward', 'i-sm') }}</span>
+    </a></li>
+  {% endfor %}
+  </ul>
+  {% else %}{{ ui.empty('No groups yet. Create one below, like Christmas Cards.') }}{% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>New group</h2></div>
+  <form method="post" action="/groups/new" class="panel-body form">
+    <div class="field"><label for="gn">Name</label><input id="gn" name="name" placeholder="Christmas Cards" required></div>
+    <div class="field"><label for="gd">Description <span class="hint">optional</span></label><input id="gd" name="description"></div>
+    <div class="actions"><button class="btn btn-primary">Create group</button></div>
+  </form>
+</section>
+{% endblock %}

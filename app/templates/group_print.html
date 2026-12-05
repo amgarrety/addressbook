@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ g.name }} — list</title>
+<style>
+  @font-face { font-family: "Public Sans"; src: url(/static/fonts/public-sans-latin-wght-normal.woff2) format("woff2"); font-weight: 100 900; }
+  @font-face { font-family: "Source Serif 4"; src: url(/static/fonts/source-serif-4-latin-opsz-normal.woff2) format("woff2"); font-weight: 200 900; }
+  body { font: 10pt/1.4 "Public Sans", system-ui, sans-serif; margin: 0.5in; color: #1B2540; }
+  .env { font: 11pt/1.4 "Source Serif 4", Georgia, serif; }
+  h1 { font: 600 18pt/1.2 "Source Serif 4", Georgia, serif; margin: 0 0 .2em; } .meta { color: #545E73; font-size: 9pt; margin-bottom: 1.2em; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { text-align: left; vertical-align: top; padding: 7px 6px; border-bottom: 1px solid #DFE3EA; }
+  th { font-size: 8.5pt; font-weight: 600; color: #545E73; border-bottom-color: #1B2540; }
+  .box { width: 13px; height: 13px; border: 1.25px solid #1B2540; border-radius: 2px; display: inline-block; margin-top: 2px; }
+  .who { color: #545E73; } .noprint { margin-bottom: 1.5em; } .noprint button { font: inherit; padding: 6px 12px; }
+  tr { break-inside: avoid; }
+  @media print { .noprint { display: none; } body { margin: 0; } @page { margin: 0.5in; } }
+</style></head>
+<body>
+<p class="noprint"><button onclick="print()">Print checklist</button> <a href="/groups/{{ g.id }}">Back to {{ g.name }}</a></p>
+<h1>{{ g.name }}</h1>
+<div class="meta">{{ rows|length }} households, printed {{ today.strftime('%B %-d, %Y') }}</div>
+<table>
+<thead><tr><th style="width:24px"><span style="position:absolute;left:-9999px">Done</span></th><th>Envelope</th><th>Address</th><th>Household</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td><span class="box"></span></td>
+  <td class="env"><strong style="font-weight:600">{{ mailing_name(r.h) }}</strong></td>
+  <td class="env">{% if r.addr %}{% for l in format_address(r.addr) %}{{ l }}<br>{% endfor %}{% else %}<em>No address on file</em>{% endif %}</td>
+  <td class="who">
+    {% for m in r.members if m.kind == 'person' %}{{ m.first_name }}{% if not loop.last %}, {% endif %}{% endfor %}
+    {% set pets = r.members|selectattr('kind', 'equalto', 'pet')|list %}
+    {% if pets %}<br>Pets: {% for m in pets %}{{ m.first_name }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
+  </td>
+</tr>
+{% endfor %}
+</tbody></table>
+</body></html>

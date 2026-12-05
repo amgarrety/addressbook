@@ -1,0 +1,220 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}{{ h.name }}{% endblock %}
+{% block content %}
+{% set current = addresses|selectattr('is_current')|list %}
+{% set history = addresses|rejectattr('is_current')|list %}
+{% set active = members|rejectattr('archived')|list %}
+{% set gone = members|selectattr('archived')|list %}
+
+<a class="back" href="/households">{{ ui.icon('back', 'i-sm') }}Households</a>
+<div class="household-head">
+  {{ ui.stamp(h, 'lg', muted=h.archived) }}
+  <div>
+    <h1>{{ h.name }}</h1>
+    <p>{% if h.archived %}<span class="badge">Archived</span> {% endif %}Envelope: <span class="envelope-name">{{ mailing_name(h) }}</span></p>
+  </div>
+</div>
+{% if h.notes %}<p class="notes">{{ h.notes }}</p>{% endif %}
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>People and pets <span class="count">{{ active|length }}</span></h2>
+    <span class="actions">
+      <a class="btn btn-sm" href="/households/{{ h.id }}/members/new">{{ ui.icon('plus', 'i-sm') }}Person</a>
+      <a class="btn btn-sm" href="/households/{{ h.id }}/members/new?kind=pet">{{ ui.icon('plus', 'i-sm') }}Pet</a>
+    </span>
+  </div>
+  {% if active %}
+  <ul class="rows">
+  {% for m in active %}
+    <li><a class="row" href="/members/{{ m.id }}/edit">
+      {% if m.kind == 'pet' %}<span class="row-icon">{{ ui.icon('paw') }}</span>{% endif %}
+      <span class="row-main">
+        <span class="row-title">{{ person_name(m) }}</span>
+        <span class="facts">
+          {% if m.kind == 'pet' and m.species %}<span>{{ m.species }}</span>{% endif %}
+          {% if m.birth_month %}<span>{{ ui.icon('cake') }}{{ fmt_md(m.birth_month, m.birth_day, m.birth_year) }}</span>{% endif %}
+          {% if m.email %}<span>{{ ui.icon('email') }}{{ m.email }}</span>{% endif %}
+          {% if m.phone %}<span>{{ ui.icon('phone') }}{{ m.phone }}</span>{% endif %}
+        </span>
+        {% if m.notes %}<span class="notes">{{ m.notes }}</span>{% endif %}
+      </span>
+      <span class="row-end">{{ ui.icon('edit', 'i-sm') }}</span>
+    </a></li>
+  {% endfor %}
+  </ul>
+  {% else %}{{ ui.empty('No one here yet.', '/households/' ~ h.id ~ '/members/new', 'Add a person') }}{% endif %}
+  {% if gone %}
+  <details class="disclose"><summary>Archived <span class="count muted">{{ gone|length }}</span></summary>
+    <ul class="rows">
+    {% for m in gone %}
+      <li><a class="row is-archived" href="/members/{{ m.id }}/edit">
+        {% if m.kind == 'pet' %}<span class="row-icon">{{ ui.icon('paw') }}</span>{% endif %}
+        <span class="row-main"><span class="row-title">{{ person_name(m) }}</span>
+          <span class="row-sub">{{ m.archived_reason }}{% if m.archived_date %}, {{ m.archived_date }}{% endif %}</span></span>
+        <span class="row-end">{{ ui.icon('edit', 'i-sm') }}</span>
+      </a></li>
+    {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Address</h2>
+    {% for a in current %}<a class="btn btn-quiet btn-sm" href="https://maps.apple.com/?q={{ format_address(a)|join(', ')|urlencode }}">{{ ui.icon('pin', 'i-sm') }}Map</a>{% endfor %}
+  </div>
+  {% for a in current %}
+  <div class="panel-body">
+    <address class="envelope">{% for l in format_address(a) %}{{ l }}<br>{% endfor %}</address>
+    {% if a.notes %}<p class="notes">{{ a.notes }}</p>{% endif %}
+    {% if usps_on %}
+    <div class="verify">
+      {% if a.usps_queued %}<span class="badge">{{ ui.icon('history', 'i-sm') }}Waiting for USPS check</span>
+      {% elif a.usps_status == 'Y' and not suggestions.get(a.id) %}<span class="badge badge-ok">{{ ui.icon('check', 'i-sm') }}USPS confirmed</span>
+      {% elif a.usps_status in ('N', 'S', 'D') %}<p class="text-warn small">{{ ui.icon('alert', 'i-sm') }} {{ dpv[a.usps_status] }}</p>
+      {% elif a.usps_status == 'none' %}<p class="text-warn small">{{ ui.icon('alert', 'i-sm') }} USPS couldn't find this address. Check the street and ZIP.</p>
+      {% elif a.usps_status == 'error' %}<p class="small muted">The USPS check didn't go through.</p>{% endif %}
+      {% if not a.usps_queued and a.usps_status %}
+      <form method="post" action="/addresses/{{ a.id }}/usps" class="inline"><input type="hidden" name="action" value="recheck">
+        <button class="btn btn-quiet btn-sm">Check again</button></form>
+      {% elif not a.usps_queued %}
+      <form method="post" action="/addresses/{{ a.id }}/usps" class="inline"><input type="hidden" name="action" value="recheck">
+        <button class="btn btn-quiet btn-sm">{{ ui.icon('check', 'i-sm') }}Check with USPS</button></form>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+  {% set sug = suggestions.get(a.id) %}
+  {% if sug %}
+  <div class="suggest">
+    <p class="label" style="margin:0 0 var(--s2)">USPS writes it as</p>
+    <address class="envelope">{{ sug.line1 }}{% if sug.line2 %} {{ sug.line2 }}{% endif %}<br>{{ sug.city }}, {{ sug.state }} {{ sug.postal_code }}</address>
+    <div class="actions" style="margin-top: var(--s3)">
+      <form method="post" action="/addresses/{{ a.id }}/usps"><input type="hidden" name="action" value="accept"><button class="btn btn-primary btn-sm">Use USPS version</button></form>
+      <form method="post" action="/addresses/{{ a.id }}/usps"><input type="hidden" name="action" value="keep"><button class="btn btn-sm">Keep mine</button></form>
+    </div>
+  </div>
+  {% endif %}
+  <details class="disclose"><summary>Correct this address</summary>
+    <div class="disclose-body">
+      <form method="post" action="/addresses/{{ a.id }}/edit" class="form">{{ ui.address_fields(a) }}
+        <div class="actions"><button class="btn btn-primary">Save correction</button></div>
+      </form>
+      <form method="post" action="/addresses/{{ a.id }}/archive" style="margin-top: var(--s3)">
+        <button class="btn btn-quiet btn-sm">{{ ui.icon('archive', 'i-sm') }}Move to history without a replacement</button></form>
+    </div>
+  </details>
+  {% else %}
+  <div class="panel-body"><p class="text-warn" style="margin:0">No current address. This household is left off labels.</p></div>
+  {% endfor %}
+
+  <details class="disclose" {% if not current %}open{% endif %}><summary>{{ 'They moved' if current else 'Add address' }}</summary>
+    <div class="disclose-body">
+      <form method="post" action="/households/{{ h.id }}/addresses/new" class="form">
+        {{ ui.address_capture() }}
+        {{ ui.address_fields() }}
+        <label class="check"><input type="checkbox" name="make_current" value="1" checked> Make this the current address{% if current %}; the old one moves to history{% endif %}</label>
+        <div class="actions"><button class="btn btn-primary">Save address</button></div>
+      </form>
+    </div>
+  </details>
+
+  {% if history %}
+  <details class="disclose"><summary>Address history <span class="count muted">{{ history|length }}</span></summary>
+    <ul class="rows">
+    {% for a in history %}
+      <li class="row is-archived">
+        <span class="row-icon">{{ ui.icon('history') }}</span>
+        <span class="row-main"><span class="row-title envelope">{{ format_address(a)|join(', ') }}</span>
+          <span class="row-sub">{{ a.start_date or 'Unknown' }} to {{ a.end_date or 'unknown' }}{% if a.notes %}. {{ a.notes }}{% endif %}</span>
+          <span class="actions" style="margin-top: var(--s1)">
+            <form method="post" action="/addresses/{{ a.id }}/current"><button class="btn btn-quiet btn-sm">{{ ui.icon('restore', 'i-sm') }}Make current</button></form>
+            <form method="post" action="/addresses/{{ a.id }}/delete" onsubmit="return confirm('Delete this address permanently?')"><button class="btn btn-quiet danger btn-sm">{{ ui.icon('trash', 'i-sm') }}Delete</button></form>
+          </span></span>
+      </li>
+    {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Dates</h2></div>
+  {% if dates %}
+  <ul class="rows">
+  {% for d in dates %}
+    <li class="row">
+      <span class="row-icon">{{ ui.icon('calendar') }}</span>
+      <span class="row-main"><span class="row-title">{{ d.label }}{% if d.first_name %}, {{ d.first_name }}{% endif %}</span>
+        <span class="row-sub">{{ fmt_md(d.month, d.day, d.year) }}</span></span>
+      <span class="row-end"><form method="post" action="/dates/{{ d.id }}/delete">
+        <button class="icon-btn" aria-label="Remove {{ d.label }}">{{ ui.icon('x', 'i-sm') }}</button></form></span>
+    </li>
+  {% endfor %}
+  </ul>
+  {% else %}<div class="panel-body"><p class="muted small" style="margin:0">Anniversaries, memorials, adoption days. Birthdays are kept on each person and pet.</p></div>{% endif %}
+  <details class="disclose"><summary>Add a date</summary>
+    <div class="disclose-body">
+      <form method="post" action="/households/{{ h.id }}/dates/new" class="form">
+        <div class="field"><label for="dlabel">What</label>
+          <input id="dlabel" name="label" placeholder="Anniversary" required list="date-labels">
+          <datalist id="date-labels"><option>Anniversary</option><option>Memorial</option><option>Adoption day</option><option>Graduation</option></datalist></div>
+        <div class="field"><span class="label">When <span class="hint">year optional</span></span>{{ ui.date_fields('', required=True) }}</div>
+        <div class="field"><label for="dwho">Who</label>
+          <select id="dwho" name="member_id"><option value="">Whole household</option>
+          {% for m in active %}<option value="{{ m.id }}">{{ m.first_name }}</option>{% endfor %}</select></div>
+        <div class="actions"><button class="btn btn-primary">Add date</button></div>
+      </form>
+    </div>
+  </details>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Groups</h2></div>
+  <div class="panel-body">
+  {% if groups %}
+    <form method="post" action="/households/{{ h.id }}/groups" class="form">
+      {{ ui.group_chips(groups, 'member') }}
+      <div class="actions"><button class="btn btn-sm">Save groups</button></div>
+    </form>
+  {% else %}<p class="muted small" style="margin:0">No groups yet. <a href="/groups">Create one</a>.</p>{% endif %}
+  </div>
+  {% if cards %}
+  <details class="disclose"><summary>Card history</summary>
+    <ul class="rows">{% for c in cards %}
+      <li class="row"><span class="row-main"><span class="row-title">{{ c.year }}, {{ c.group_name }}</span>
+        <span class="facts">{% if c.sent %}<span>{{ ui.icon('sent') }}Sent</span>{% endif %}{% if c.received %}<span>{{ ui.icon('inbox') }}Received</span>{% endif %}</span></span></li>
+    {% endfor %}</ul>
+  </details>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <details class="disclose"><summary>Edit household</summary>
+    <div class="disclose-body">
+      <form method="post" action="/households/{{ h.id }}/edit" class="form">
+        <div class="field"><label for="hn">Household name</label><input id="hn" name="name" value="{{ h.name }}" required></div>
+        <div class="field"><label for="hm">Name on envelope</label><input id="hm" name="mailing_name" class="envelope" value="{{ h.mailing_name or '' }}" placeholder="{{ h.name }}"></div>
+        <div class="field"><label for="ho">Notes</label><textarea id="ho" name="notes" rows="3">{{ h.notes or '' }}</textarea></div>
+        <div class="actions"><button class="btn btn-primary">Save household</button></div>
+      </form>
+    </div>
+  </details>
+  <details class="disclose"><summary>Archive or delete</summary>
+    <div class="disclose-body form">
+      <form method="post" action="/households/{{ h.id }}/archive" class="form">
+        <p class="small muted" style="margin:0">{{ 'Restoring puts this household back in lists and labels.' if h.archived else 'Archiving hides this household from lists, labels and the calendar. Everything is kept.' }}</p>
+        <input type="hidden" name="archived" value="{{ 0 if h.archived else 1 }}">
+        <div class="actions"><button class="btn">{{ ui.icon('restore' if h.archived else 'archive', 'i-sm') }}{{ 'Restore household' if h.archived else 'Archive household' }}</button></div>
+      </form>
+      <form method="post" action="/households/{{ h.id }}/delete" class="form">
+        <div class="field"><label for="hc">Delete permanently</label>
+          <input id="hc" name="confirm" placeholder="Type {{ h.name }} to confirm" autocomplete="off"></div>
+        <div class="actions"><button class="btn btn-danger">Delete household</button></div>
+      </form>
+    </div>
+  </details>
+</section>
+{% endblock %}

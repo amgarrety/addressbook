@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>{{ g.name }} — labels</title>
+<style>
+  /* Avery 5160/8160: Letter, 3 x 10, 2.625" x 1", top margin 0.5", side 0.1875", column gap 0.125" */
+  @page { size: letter; margin: 0; }
+  * { box-sizing: border-box; }
+  @font-face { font-family: "Source Serif 4"; src: url(/static/fonts/source-serif-4-latin-opsz-normal.woff2) format("woff2"); font-weight: 200 900; }
+  body { margin: 0; font: 10.5pt/1.25 "Source Serif 4", Georgia, serif; color: #000; }
+  .sheet { width: 8.5in; height: 11in; padding: 0.5in 0.1875in 0; display: grid;
+           grid-template-columns: repeat(3, 2.625in); grid-auto-rows: 1in; column-gap: 0.125in;
+           page-break-after: always; overflow: hidden; }
+  .sheet:last-child { page-break-after: auto; }
+  .label { padding: 0.08in 0.15in; display: flex; flex-direction: column; justify-content: center; overflow: hidden; }
+  .label b { font-weight: 600; }
+  .bar { padding: 10px 16px; font: 13px/1.6 system-ui, sans-serif; background: #E7ECF7; color: #1B2540; border-bottom: 1px solid #C7CDD8; }
+  @media print { .bar { display: none; } }
+  @media screen { .sheet { outline: 1px solid #ccc; margin-bottom: 20px; } .label { outline: 1px dashed #ddd; } }
+</style></head>
+<body>
+<div class="bar">
+  Print at <b>100% scale</b> with <b>margins: None</b>, and turn off headers/footers.
+  <form style="display:inline"> Skip <input name="skip" type="number" min="0" max="29" value="{{ skip }}" style="width:4em"> labels already used <button>Apply</button></form>
+  <button onclick="print()">Print labels</button> <a href="/groups/{{ g.id }}">Back to {{ g.name }}</a>
+</div>
+{% for page in pages %}
+<div class="sheet">
+  {% for r in page %}
+  <div class="label">{% if r %}<b>{{ mailing_name(r.h) }}</b>{% for l in format_address(r.addr) %}<span>{{ l }}</span>{% endfor %}{% endif %}</div>
+  {% endfor %}
+</div>
+{% else %}<p style="padding:1em">No households in this group have a current address.</p>
+{% endfor %}
+</body></html>

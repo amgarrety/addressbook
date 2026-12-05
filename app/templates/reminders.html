@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Reminders{% endblock %}
+{% block content %}
+{% macro reminder_form(r=None, action='/reminders/new') -%}
+<form method="post" action="{{ action }}" class="form">
+  <div class="field"><label>What needs doing</label><input name="title" placeholder="Mail Christmas cards" value="{{ r.title if r else '' }}" required></div>
+  <div class="field-row">
+    <div class="field"><label>Date</label><input name="date" type="date" required
+      value="{% if r %}{{ '%04d-%02d-%02d'|format(r.year or this_year(), r.month, r.day) }}{% endif %}"></div>
+    <div class="field"><label>Alert days ahead</label><input name="lead_days" type="number" inputmode="numeric" min="0" max="120" value="{{ r.lead_days if r else 7 }}"></div>
+  </div>
+  <label class="check"><input type="checkbox" name="repeat" value="1" {% if not r or not r.year %}checked{% endif %}> Repeat every year</label>
+  <div class="field"><label>Open this list from the reminder <span class="hint">optional</span></label>
+    <select name="group_id"><option value="">No list</option>
+    {% for g in groups %}<option value="{{ g.id }}" {% if r and r.group_id == g.id %}selected{% endif %}>{{ g.name }}</option>{% endfor %}</select></div>
+  <div class="field"><label>Notes <span class="hint">optional</span></label><textarea name="notes" rows="2">{{ r.notes or '' if r }}</textarea></div>
+  {% if r %}<label class="check"><input type="checkbox" name="active" value="1" {% if r.active %}checked{% endif %}> On</label>{% endif %}
+  <div class="actions"><button class="btn btn-primary">{{ 'Save reminder' if r else 'Add reminder' }}</button></div>
+</form>
+{%- endmacro %}
+
+<div class="page-head"><div><h1>Reminders</h1><p>To-dos with a date, like when to mail cards or send invites.</p></div></div>
+
+<section class="panel">
+  {% if items %}
+  <ul class="rows">
+  {% for it in items %}{% set r = it.r %}
+    <li>
+      <div class="row {{ 'is-archived' if not r.active or not it.next }}">
+        <span class="row-icon">{{ ui.icon('todo') }}</span>
+        <span class="row-main"><span class="row-title">{{ r.title }}</span>
+          <span class="facts">
+            <span>{{ ui.icon('calendar') }}{{ fmt_md(r.month, r.day, r.year) }}{{ ', every year' if not r.year }}</span>
+            {% if r.lead_days %}<span>{{ ui.icon('reminders') }}{{ r.lead_days }} day{{ 's' if r.lead_days != 1 }} ahead</span>{% endif %}
+            {% if r.group_name %}<span>{{ ui.icon('groups') }}<a href="/groups/{{ r.group_id }}">{{ r.group_name }}</a></span>{% endif %}
+            {% if not r.active %}<span class="badge">Off</span>{% elif not it.next %}<span class="badge">Done</span>{% endif %}
+          </span></span>
+      </div>
+      <details class="disclose"><summary>Edit</summary>
+        <div class="disclose-body">{{ reminder_form(r, '/reminders/' ~ r.id ~ '/edit') }}
+          <form method="post" action="/reminders/{{ r.id }}/delete" style="margin-top: var(--s3)"><button class="btn btn-quiet danger btn-sm">{{ ui.icon('trash', 'i-sm') }}Delete reminder</button></form>
+        </div>
+      </details>
+    </li>
+  {% endfor %}
+  </ul>
+  {% else %}{{ ui.empty('No reminders yet. Add one below.') }}{% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>New reminder</h2></div>
+  <div class="panel-body">{{ reminder_form() }}</div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>{{ ui.icon('calendar') }}Calendar subscriptions</h2></div>
+  <div class="panel-body form">
+    <p class="small muted" style="margin:0">Add these to Apple Calendar, Google Calendar or Outlook. Each one becomes its own calendar with its own color. Treat the links like passwords.</p>
+    {% for label, url in feeds %}
+    <div class="field"><label>{{ label }}</label><input readonly value="{{ url }}" onclick="this.select()"></div>
+    {% endfor %}
+    <p class="hint" style="margin:0">Calendar apps refresh on their own schedule, and most ignore alerts in subscribed calendars. Use phone alerts below for anything time-sensitive.</p>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>{{ ui.icon('reminders') }}Phone alerts</h2></div>
+  <div class="panel-body">
+  {% if push_on %}
+    <p class="small muted">On. One summary arrives each morning when something is due.</p>
+    <form method="post" action="/reminders/test"><button class="btn">Send a test alert</button></form>
+  {% else %}
+    <p class="small muted" style="margin:0">Off. Set <code>NTFY_URL</code> or <code>NOTIFY_WEBHOOK_URL</code> on the server to turn them on.</p>
+  {% endif %}
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,77 @@
+# People
+
+A small self-hosted address book for a household's shared contacts: card lists, party invites, birthdays and reminders.
+
+## What it does
+
+- **Households.** A household is the mailing unit. Each one has an envelope name ("The Smith Family"), people, pets, addresses and dates.
+- **People and pets.** People have first, middle, last, maiden and nickname fields. Both people and pets have birthdays (the year is optional), plus email, phone and notes.
+- **Archive instead of delete.** Archive a member with a reason and date ("Passed away", "Moved out"). Archived members drop off lists, labels and the calendar, and their history is kept. A member can also be moved to another household, or to a new one.
+- **Address history.** When a household moves, add the new address and the old one goes to history with an end date. "Make current" puts a past address back. "Fix typo" edits an address in place without archiving it.
+- **Groups.** Examples: Christmas Cards, Graduation Party. Each group has:
+  - a printable checklist with names, address and household members (pets included);
+  - Avery 5160/8160 labels, with an option to skip labels already used on a partial sheet;
+  - a CSV export for mail merge (Word, Canva, Avery Design & Print);
+  - a yearly **sent / received tracker** with a "sent us one last year" column.
+- **Reminders.** One-time or yearly, with an alert some number of days ahead. A reminder can link to a group, so "Mail Christmas cards" opens the list.
+- **Calendar feeds.** Private ICS URLs on the Reminders page: one combined feed, or separate Birthdays, Anniversaries & dates, and To-do (reminders) feeds so each can be its own calendar with its own color. Add `&only=birthdays,dates` to combine any subset.
+- **Push alerts.** A daily summary each morning through ntfy, or a JSON webhook (Home Assistant works).
+- **Scan or paste an address.** On the add-household and new-address forms:
+  - *Scan a label* takes a photo, reads it on your server with Tesseract and fills in the fields for you to check. The photo is processed in memory and never saved or sent anywhere. Printed labels work well. Handwriting usually doesn't, so use the iPhone Shortcut for handwritten envelopes.
+  - *Paste an address* splits a copied block of text (from Live Text, a text or an email) into street, unit, city, state and ZIP. It uses `usaddress`, which runs offline.
+  - *iPhone Shortcut* uses the phone's own text recognition (the Live Text engine), then opens the app with the address filled in. Setup steps are under Settings. The text is passed after `#` in the link, so it never reaches the server or Cloudflare logs.
+  - If the scan finds a name line, it also fills in the household name ("Okafor") and envelope name ("The Okafor Family") when those are still empty.
+- **Street-name correction.** Scanned or pasted street names are checked against the real streets in that ZIP. The street list comes from Census Bureau TIGER/Line address-range files, downloaded per state under Settings and stored on your server. It fixes misreadings like "Orchnrd Ln" → "Orchard Ln" and offers choices when it isn't sure. It can't fix a misread house number.
+- **USPS checking.** With USPS API credentials set, scans are confirmed with USPS and filled in with the post office's standard form and ZIP+4. Saved addresses are checked in the background, and you approve or dismiss each suggested change. USPS gives new apps 60 lookups an hour, so the background checker stays under 48 an hour and results are cached. Home lists addresses that need a look.
+- **Dashboard.** Shows the next 45 days and households with no current address.
+- **Other.** Search across names (maiden names included), cities and streets. Multiple users. Database backup download and a full CSV export. Can be installed to the phone home screen (PWA).
+
+## Run it
+
+```bash
+docker compose up -d --build
+```
+
+Go to `http://<host>:8085` and sign in with `INITIAL_USERNAME` / `INITIAL_PASSWORD`. Change the password under Settings, add your wife's account, then remove `INITIAL_PASSWORD` from the compose file.
+Over plain-http LAN access, set `COOKIE_SECURE: "0"`. Otherwise the browser won't keep the login cookie.
+
+CLI alternative: `docker exec -it people python -m app.cli adduser <name>` (also `passwd`, `deluser`).
+
+Data is one SQLite file at `/data/people.db`. The session secret and ICS token are generated next to it on first run. Include `/mnt/user/appdata/people` in your backups.
+
+## Expose at people.garrety.net (Cloudflare Tunnel)
+
+1. Cloudflare Zero Trust → Networks → Tunnels → Create tunnel. Copy the token into `CF_TUNNEL_TOKEN` (put it in a `.env` file next to the compose file).
+2. Add a public hostname: `people.garrety.net` → service `http://people:8000`.
+3. No inbound ports open on the UCG.
+
+**Optional second lock: Cloudflare Access.** Put an Access application on `people.garrety.net` with an email one-time-PIN policy for your two addresses. Then add a **Bypass** policy for the path `/calendar.ics`, because calendar apps can't do the Access login. The feed is still protected by its secret token.
+
+## Push notifications
+
+- **ntfy.** Set `NTFY_URL=https://ntfy.sh/<long-random-topic>` (or your own ntfy server) and subscribe to that topic in the ntfy app.
+- **Home Assistant.** Create an automation with a Webhook trigger, ID `people-reminders`, local only. Its action is `notify.mobile_app_<phone>` with
+  `title: "{{ trigger.json.title }}"` and `message: "{{ trigger.json.message }}"`.
+  Set `NOTIFY_WEBHOOK_URL=http://192.168.50.100:8123/api/webhook/people-reminders`.
+
+Use **Reminders → Send test notification** to check it. Alerts go out at `NOTIFY_HOUR` (container `TZ`). Birthday alerts come `BIRTHDAY_LEAD_DAYS` ahead and again on the day.
+
+## USPS and street data setup
+
+1. **Street data:** Settings → *Street data for scanning* → enter states (`PA, MD`) → *Download street data*. Or from the shell: `docker exec people python -m app.cli streets PA MD`. It downloads one file per county from www2.census.gov and keeps only street names, ZIPs and house-number ranges.
+2. **USPS:** sign in at developers.usps.com, add an app, and copy its client ID and secret (the portal may call them Consumer Key and Secret). Put them in `.env` as `USPS_CLIENT_ID` / `USPS_CLIENT_SECRET` and run `docker compose up -d`. Then Settings → *USPS address checking* → *Check all addresses*.
+
+USPS's notice for its address APIs says they're for use with USPS shipping or mailing services. Checking addresses you mail cards to fits that, but read the current terms when you sign up.
+
+## Deploying and developing on Unraid
+
+- `deploy/unraid-live.yml`: the live stack (app plus Cloudflare tunnel), built from a checkout in `/mnt/user/appdata/people-src`.
+- `deploy/unraid-dev.yml`: a development copy on port 8086. A sync container pulls `main` every 60 seconds, and the app reloads on changes: Python files restart it, and templates and CSS apply on the next page load. Rebuild it only when `requirements.txt` or the `Dockerfile` change. It has no USPS or alert settings, so it can't send notifications or use the USPS hourly quota.
+
+## Notes
+
+- Only US-format addresses are parsed. Other countries can still be typed in by hand.
+
+- Feb 29 birthdays show on Feb 28 in non-leap years on the dashboard and in alerts. In the calendar feed they follow your calendar app's rule.
+- Apple Calendar strips alerts from subscribed calendars by default, and Google ignores them. Use push for alerts you can't miss.
+- Run a single uvicorn worker. The login lockout and the scheduler are in-process.

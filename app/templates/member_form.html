@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% set is_pet = kind == 'pet' %}
+{% block title %}{{ 'Edit ' ~ m.first_name if m else ('Add pet' if is_pet else 'Add person') }}{% endblock %}
+{% block content %}
+<a class="back" href="/households/{{ h.id }}">{{ ui.icon('back', 'i-sm') }}{{ h.name }}</a>
+<div class="page-head">
+  <h1>{{ 'Edit ' ~ m.first_name if m else ('Add a pet' if is_pet else 'Add a person') }}</h1>
+  {% if not m %}
+  <nav class="segmented" aria-label="Type">
+    <a href="?kind=person" {% if not is_pet %}aria-current="true"{% endif %}>Person</a>
+    <a href="?kind=pet" {% if is_pet %}aria-current="true"{% endif %}>Pet</a>
+  </nav>
+  {% endif %}
+</div>
+
+<form method="post" class="form">
+  <input type="hidden" name="kind" value="{{ kind }}">
+  <section class="panel"><div class="panel-body form">
+  {% if is_pet %}
+    <div class="field-row">
+      <div class="field"><label for="fn">Name</label><input id="fn" name="first_name" value="{{ m.first_name if m else '' }}" required {% if not m %}autofocus{% endif %}></div>
+      <div class="field"><label for="sp">Species or breed</label><input id="sp" name="species" value="{{ m.species or '' if m }}" placeholder="Dog, beagle" list="species">
+        <datalist id="species"><option>Dog</option><option>Cat</option><option>Bird</option><option>Rabbit</option><option>Horse</option></datalist></div>
+    </div>
+  {% else %}
+    <div class="field-row">
+      <div class="field"><label for="fn">First name</label><input id="fn" name="first_name" value="{{ m.first_name if m else '' }}" required {% if not m %}autofocus{% endif %} autocomplete="off"></div>
+      <div class="field"><label for="ln">Last name</label><input id="ln" name="last_name" autocomplete="off" value="{{ m.last_name or '' if m else (h.name.split(',')[0] if ',' in h.name else '') }}"></div>
+      <div class="field"><label for="mn">Middle name <span class="hint">optional</span></label><input id="mn" name="middle_name" value="{{ m.middle_name or '' if m }}"></div>
+      <div class="field"><label for="nn">Goes by <span class="hint">optional</span></label><input id="nn" name="nickname" value="{{ m.nickname or '' if m }}"></div>
+    </div>
+    <div class="field"><label for="mdn">Maiden name <span class="hint">optional, searchable</span></label><input id="mdn" name="maiden_name" value="{{ m.maiden_name or '' if m }}"></div>
+  {% endif %}
+    <div class="field"><span class="label">Birthday <span class="hint">year optional</span></span>
+      {{ ui.date_fields('birth_', m.birth_month if m, m.birth_day if m, m.birth_year if m) }}</div>
+  {% if not is_pet %}
+    <div class="field-row">
+      <div class="field"><label for="em">Email</label><input id="em" name="email" type="email" value="{{ m.email or '' if m }}"></div>
+      <div class="field"><label for="ph">Phone</label><input id="ph" name="phone" type="tel" value="{{ m.phone or '' if m }}"></div>
+    </div>
+  {% endif %}
+    <div class="field"><label for="nt">Notes</label><textarea id="nt" name="notes" rows="2" placeholder="{{ 'Gift ideas, allergies, how you know them' if not is_pet }}">{{ m.notes or '' if m }}</textarea></div>
+  </div></section>
+  <div class="actions">
+    <button class="btn btn-primary">{{ 'Save changes' if m else ('Add pet' if is_pet else 'Add person') }}</button>
+    {% if not m %}<button name="another" value="1" class="btn">Add and start another</button>{% endif %}
+  </div>
+</form>
+
+{% if m %}
+<div style="height: var(--s6)"></div>
+<section class="panel">
+  {% if m.archived %}
+  <div class="panel-head"><h2>Archived</h2></div>
+  <div class="panel-body">
+    <p class="muted small">{{ m.archived_reason }}{% if m.archived_date %}, {{ m.archived_date }}{% endif %}</p>
+    <form method="post" action="/members/{{ m.id }}/archive"><input type="hidden" name="restore" value="1">
+      <button class="btn">{{ ui.icon('restore', 'i-sm') }}Restore {{ m.first_name }}</button></form>
+  </div>
+  {% else %}
+  <details class="disclose"><summary>Archive {{ m.first_name }}</summary>
+    <div class="disclose-body">
+      <p class="small muted">Keeps {{ m.first_name }}'s record and name history, and removes {{ 'them' if not is_pet else 'it' }} from lists, labels and the calendar.</p>
+      <form method="post" action="/members/{{ m.id }}/archive" class="form">
+        <div class="field-row">
+          <div class="field"><label for="ar">Reason</label><select id="ar" name="reason">
+            {% if is_pet %}<option>Passed away</option><option>Rehomed</option>
+            {% else %}<option>Moved out</option><option>Passed away</option><option>Divorced or separated</option><option>Lost touch</option>{% endif %}
+            <option>Other</option></select></div>
+          <div class="field"><label for="ad">Date</label><input id="ad" name="date" type="date"></div>
+        </div>
+        <div class="actions"><button class="btn">{{ ui.icon('archive', 'i-sm') }}Archive {{ m.first_name }}</button></div>
+      </form>
+    </div>
+  </details>
+  {% endif %}
+  {% if not is_pet %}
+  <details class="disclose"><summary>Move to another household</summary>
+    <div class="disclose-body">
+      <p class="small muted">For a move out, a marriage, or starting their own household. Their dates move with them.</p>
+      <form method="post" action="/members/{{ m.id }}/move" class="form">
+        <div class="field"><label for="mh">Existing household</label><select id="mh" name="household_id"><option value="">Choose…</option>
+          {% for o in others %}<option value="{{ o.id }}">{{ o.name }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="nh">Or a new household</label><input id="nh" name="new_household" placeholder="{{ m.last_name or 'Last name' }}, {{ m.first_name }}"></div>
+        <div class="actions"><button class="btn">{{ ui.icon('move', 'i-sm') }}Move {{ m.first_name }}</button></div>
+      </form>
+    </div>
+  </details>
+  {% endif %}
+  <details class="disclose"><summary>Delete permanently</summary>
+    <div class="disclose-body">
+      <p class="small muted">Removes {{ m.first_name }} and their dates for good. Archiving keeps the history.</p>
+      <form method="post" action="/members/{{ m.id }}/delete" onsubmit="return confirm('Delete {{ m.first_name }} permanently?')">
+        <button class="btn btn-danger">Delete {{ m.first_name }}</button></form>
+    </div>
+  </details>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Settings</h1><p>Signed in as {{ user }}</p></div></div>
+
+<section class="panel">
+  <div class="panel-head"><h2>Accounts</h2></div>
+  <ul class="rows">
+  {% for u in users %}
+    <li class="row"><span class="row-main"><span class="row-title">{{ u.username }}</span>{% if u.username == user %}<span class="row-sub">You</span>{% endif %}</span>
+      {% if u.username != user %}<span class="row-end"><form method="post" action="/settings/users/{{ u.id }}/delete" onsubmit="return confirm('Remove {{ u.username }}?')">
+        <button class="btn btn-quiet danger btn-sm">Remove</button></form></span>{% endif %}</li>
+  {% endfor %}
+  </ul>
+  <details class="disclose"><summary>Add an account</summary>
+    <form method="post" action="/settings/users" class="disclose-body form">
+      <div class="field"><label for="nu">Username</label><input id="nu" name="username" autocapitalize="none" required></div>
+      <div class="field"><label for="np">Password <span class="hint">10 characters or more</span></label><input id="np" name="password" type="password" minlength="10" autocomplete="new-password" required></div>
+      <div class="actions"><button class="btn btn-primary">Add account</button></div>
+    </form>
+  </details>
+  <details class="disclose"><summary>Change your password</summary>
+    <form method="post" action="/settings/password" class="disclose-body form">
+      <div class="field"><label for="cp">Current password</label><input id="cp" name="current" type="password" autocomplete="current-password" required></div>
+      <div class="field"><label for="pw">New password <span class="hint">10 characters or more</span></label><input id="pw" name="new" type="password" autocomplete="new-password" minlength="10" required></div>
+      <div class="actions"><button class="btn btn-primary">Change password</button></div>
+    </form>
+  </details>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>{{ ui.icon('camera') }}iPhone Shortcut for scanning</h2></div>
+  <div class="panel-body">
+    <p class="small muted">The Shortcut reads the envelope with your iPhone's own text recognition (the same engine as Live Text, which handles neat handwriting better than the server scanner). It opens this app with the address filled in so you can check it and save.</p>
+  </div>
+  <details class="disclose"><summary>How to set it up</summary>
+    <div class="disclose-body small">
+      <p>In the Shortcuts app, tap <b>+</b> and add these actions in order:</p>
+      <ol class="steps">
+        <li><b>Take Photo</b>. To use it from the Photos share sheet instead, turn on <i>Show in Share Sheet</i> in the shortcut's details, accept Images, and use the Shortcut Input in the next step.</li>
+        <li><b>Extract Text from Image</b>, using the photo.</li>
+        <li><b>URL Encode</b> the extracted text.</li>
+        <li><b>Text</b>, containing exactly:
+          <input readonly value="{{ base_url }}/households/new#scan=" onclick="this.select()" style="margin-top: var(--s1)">
+          then insert the <i>URL Encoded Text</i> variable right after <code>#scan=</code>.</li>
+        <li><b>Open URLs</b> with that text.</li>
+      </ol>
+      <p>Name it something like “Add to People” and add it to your home screen. Shortcuts open the app in Safari, so sign in there once. Sign-in lasts 30 days.</p>
+      <p class="hint">The address travels in the part of the link after <code>#</code>, which browsers never send to the server, so it stays out of server and Cloudflare logs.</p>
+    </div>
+  </details>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>{{ ui.icon('pin') }}Street data for scanning</h2></div>
+  <div class="panel-body form">
+    <p class="small muted" style="margin:0">Scanned street names are checked against the real streets in that ZIP, using Census Bureau data stored on this server. Add the states your contacts live in.</p>
+    {% if loaded %}
+    <ul class="rows" style="margin: 0 calc(-1 * var(--s4))">
+      {% for st in loaded %}
+      <li class="row"><span class="row-main"><span class="row-title">{{ st.state }}</span>
+        <span class="row-sub">{{ '{:,}'.format(st.streets) }} streets from {{ st.counties }} counties, Census {{ st.year }}, loaded {{ st.loaded_at[:10] }}</span></span>
+        <span class="row-end"><form method="post" action="/settings/streets/{{ st.state }}/delete"><button class="icon-btn" aria-label="Remove {{ st.state }}">{{ ui.icon('x', 'i-sm') }}</button></form></span></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if streets_running %}<p class="small" style="margin:0">{{ ui.icon('history', 'i-sm') }} {{ streets_progress or 'Starting…' }} <a href="/settings">Refresh</a></p>
+    {% elif streets_progress.startswith('Error') %}<p class="small text-warn" style="margin:0">{{ streets_progress }}</p>{% endif %}
+    <form method="post" action="/settings/streets" class="form">
+      <div class="field"><label for="sts">States to download</label><input id="sts" name="states" placeholder="PA, MD" autocapitalize="characters">
+        <span class="hint">Pennsylvania takes a few minutes. Downloading a state again refreshes it.</span></div>
+      <div class="actions"><button class="btn" {% if streets_running %}disabled{% endif %}>{{ ui.icon('download', 'i-sm') }}Download street data</button></div>
+    </form>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>{{ ui.icon('check') }}USPS address checking</h2></div>
+  <div class="panel-body form">
+  {% if usps_on %}
+    <p class="small muted" style="margin:0">Each saved address is checked with USPS in the background and shown in the post office's standard form, with ZIP+4. You approve each change.</p>
+    <div class="facts">
+      <span>{{ status_counts.get('Y', 0) }} confirmed</span>
+      <span>{{ status_counts.get('N', 0) + status_counts.get('S', 0) + status_counts.get('D', 0) + status_counts.get('none', 0) }} need a look</span>
+      <span>{{ status_counts.get('unchecked', 0) }} not checked</span>
+      <span>{{ usps_queued }} waiting</span>
+      <span>{{ usps_used }} of {{ usps_limit }} lookups used this hour</span>
+    </div>
+    <form method="post" action="/settings/usps/check-all"><button class="btn">Check all addresses</button></form>
+  {% else %}
+    <p class="small muted" style="margin:0">Off. Create a free app at developers.usps.com, then set <code>USPS_CLIENT_ID</code> and <code>USPS_CLIENT_SECRET</code> on the server and restart.</p>
+  {% endif %}
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Your data</h2></div>
+  <div class="panel-body actions">
+    <a class="btn" href="/settings/backup">{{ ui.icon('download', 'i-sm') }}Download backup</a>
+    <a class="btn" href="/export/all.csv">{{ ui.icon('download', 'i-sm') }}Export spreadsheet</a>
+  </div>
+</section>
+
+<form method="post" action="/logout"><button class="btn">{{ ui.icon('logout', 'i-sm') }}Sign out</button></form>
+{% endblock %}

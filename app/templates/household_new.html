@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Add household{% endblock %}
+{% block content %}
+<a class="back" href="/households">{{ ui.icon('back', 'i-sm') }}Households</a>
+<div class="page-head"><div><h1>Add household</h1><p>People and pets come next.</p></div></div>
+<form method="post" class="form">
+  <section class="panel"><div class="panel-body form">
+    <div class="field"><label for="name">Household name</label>
+      <input id="name" name="name" required placeholder="Carter, Dan & Emily" autofocus>
+      <span class="hint">How it's sorted and searched. Last name first works well.</span></div>
+    <div class="field"><label for="mailing_name">Name on envelope <span class="hint">optional</span></label>
+      <input id="mailing_name" name="mailing_name" class="envelope" placeholder="The Carter Family"></div>
+  </div></section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>Current address</h2></div>
+    <div class="panel-body form">{{ ui.address_capture() }}{{ ui.address_fields() }}</div>
+  </section>
+
+  {% if groups %}
+  <section class="panel">
+    <div class="panel-head"><h2>Groups</h2></div>
+    <div class="panel-body">{{ ui.group_chips(groups) }}</div>
+  </section>
+  {% endif %}
+
+  <section class="panel"><div class="panel-body field">
+    <label for="hnotes">Notes <span class="hint">optional</span></label>
+    <textarea id="hnotes" name="household_notes" rows="2"></textarea>
+  </div></section>
+
+  <button class="btn btn-primary btn-block">Save and add people</button>
+</form>
+{% endblock %}

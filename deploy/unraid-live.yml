@@ -1,0 +1,35 @@
+# Live stack for Unraid (Compose Manager Plus). Builds from a checkout of this repo.
+# Secrets go in the stack's env file: CF_TUNNEL_TOKEN, INITIAL_PASSWORD, USPS_*, NTFY_URL, NOTIFY_WEBHOOK_URL.
+services:
+  people:
+    build: /mnt/user/appdata/people-src
+    image: people:local
+    container_name: people
+    restart: unless-stopped
+    user: "99:100"
+    ports:
+      - "8085:8000"
+    volumes:
+      - /mnt/user/appdata/people:/data
+    environment:
+      TZ: America/New_York
+      BASE_URL: https://people.garrety.net
+      COOKIE_SECURE: "1"
+      INITIAL_USERNAME: michael
+      INITIAL_PASSWORD: ${INITIAL_PASSWORD:-}
+      USPS_CLIENT_ID: ${USPS_CLIENT_ID:-}
+      USPS_CLIENT_SECRET: ${USPS_CLIENT_SECRET:-}
+      NTFY_URL: ${NTFY_URL:-}
+      NOTIFY_WEBHOOK_URL: ${NOTIFY_WEBHOOK_URL:-}
+      NOTIFY_HOUR: "8"
+      BIRTHDAY_LEAD_DAYS: "3"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: people-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CF_TUNNEL_TOKEN}
+    depends_on:
+      - people
