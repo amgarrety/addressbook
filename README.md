@@ -63,6 +63,18 @@ Use **Reminders → Send test notification** to check it. Alerts go out at `NOTI
 
 USPS's notice for its address APIs says they're for use with USPS shipping or mailing services. Checking addresses you mail cards to fits that, but read the current terms when you sign up.
 
+## Installing on Unraid from the template
+
+Every push to `main` runs the tests and publishes `ghcr.io/amgarrety/addressbook:latest`.
+
+1. On the Unraid server: `mkdir -p /mnt/user/appdata/people && chown 99:100 /mnt/user/appdata/people`
+2. Download the template:
+   `wget -O /boot/config/plugins/dockerMan/templates-user/my-people.xml https://raw.githubusercontent.com/amgarrety/addressbook/main/unraid/people.xml`
+3. Docker → Add Container → Template → **people**. Fill in the first password, then Apply.
+4. Updates appear on the Docker tab like any other container.
+
+The Cloudflare tunnel runs separately (for example the Cloudflared app from Community Applications), with its route pointing at `http://SERVER-IP:8085`.
+
 ## Deploying and developing on Unraid
 
 - `deploy/unraid-live.yml`: the live stack (app plus Cloudflare tunnel), built from a checkout in `/mnt/user/appdata/people-src`.

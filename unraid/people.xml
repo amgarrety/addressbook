@@ -1,0 +1,38 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>people</Name>
+  <Repository>ghcr.io/amgarrety/addressbook:latest</Repository>
+  <Registry>https://github.com/amgarrety/addressbook/pkgs/container/addressbook</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/amgarrety/addressbook/issues</Support>
+  <Project>https://github.com/amgarrety/addressbook</Project>
+  <Overview>Shared household address book: households, people and pets, groups with printable lists and Avery labels, card tracking, reminders and calendar feeds, address scanning with USPS checking.&#xD;
+Data is stored in /data (one SQLite file). Set INITIAL_USERNAME and INITIAL_PASSWORD for the first sign-in, then clear the password.</Overview>
+  <Category>Productivity: Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8000]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/amgarrety/addressbook/main/unraid/people.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/amgarrety/addressbook/main/unraid/icon.png</Icon>
+  <ExtraParams>--user 99:100</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="Web UI port" Target="8000" Default="8085" Mode="tcp" Description="Port on the server for the app. Point the Cloudflare Tunnel at http://SERVER-IP:this-port." Type="Port" Display="always" Required="true" Mask="false">8085</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/people" Mode="rw" Description="Database, session secret and calendar token. Must be owned by 99:100 (nobody:users)." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/people</Config>
+  <Config Name="Time zone" Target="TZ" Default="America/New_York" Mode="" Description="Used for reminder and alert times." Type="Variable" Display="always" Required="true" Mask="false">America/New_York</Config>
+  <Config Name="Public address" Target="BASE_URL" Default="https://people.garrety.net" Mode="" Description="Used in calendar feeds, alerts and the iPhone Shortcut." Type="Variable" Display="always" Required="true" Mask="false">https://people.garrety.net</Config>
+  <Config Name="Secure cookies" Target="COOKIE_SECURE" Default="1" Mode="" Description="1 when you sign in over https (the tunnel). 0 only for testing over plain http on your LAN." Type="Variable" Display="always" Required="true" Mask="false">1</Config>
+  <Config Name="First username" Target="INITIAL_USERNAME" Default="" Mode="" Description="Creates this account on first start if no accounts exist." Type="Variable" Display="always" Required="false" Mask="false">michael</Config>
+  <Config Name="First password" Target="INITIAL_PASSWORD" Default="" Mode="" Description="Used only when no accounts exist. Clear it after your first sign-in." Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="USPS client ID" Target="USPS_CLIENT_ID" Default="" Mode="" Description="Optional. From an app at developers.usps.com. Turns on USPS address checking." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="USPS client secret" Target="USPS_CLIENT_SECRET" Default="" Mode="" Description="Optional. Pairs with the USPS client ID." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="ntfy URL" Target="NTFY_URL" Default="" Mode="" Description="Optional. https://ntfy.sh/your-long-random-topic for phone alerts." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="Webhook URL" Target="NOTIFY_WEBHOOK_URL" Default="" Mode="" Description="Optional. For example a Home Assistant webhook: http://192.168.50.100:8123/api/webhook/people-reminders" Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="Alert hour" Target="NOTIFY_HOUR" Default="8" Mode="" Description="Hour of the day (0-23) for the daily alert." Type="Variable" Display="advanced" Required="false" Mask="false">8</Config>
+  <Config Name="Birthday alert days" Target="BIRTHDAY_LEAD_DAYS" Default="3" Mode="" Description="Days ahead to alert for birthdays and dates." Type="Variable" Display="advanced" Required="false" Mask="false">3</Config>
+</Container>
