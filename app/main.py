@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import sqlite3
+import sys
 import tempfile
 import threading
 from contextlib import asynccontextmanager
@@ -24,7 +25,7 @@ from .auth import check_password, ensure_initial_user, get_secret, hash_password
 from .db import DB_PATH, get_db, init_db
 from .ics import FEEDS, build_calendar
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(name)s: %(message)s")
+logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(levelname)s:     %(name)s: %(message)s")
 HERE = os.path.dirname(__file__)
 BASE_URL = os.environ.get("BASE_URL", "").rstrip("/")
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "1") == "1"

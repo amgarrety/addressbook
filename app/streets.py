@@ -11,6 +11,7 @@ import io
 import logging
 import re
 import struct
+import time
 import zipfile
 from datetime import datetime
 from difflib import SequenceMatcher
@@ -175,6 +176,35 @@ def rows_from_addrfeat(zip_bytes: bytes):
                 yield z5, name, (min(nums) if nums else None), (max(nums) if nums else None)
 
 
+class CensusError(RuntimeError):
+    pass
+
+
+def fetch_zip(client: httpx.Client, url: str, attempts: int = 3) -> bytes:
+    """Download a county file, checking it really is a zip. Census's web filter can answer
+    with an HTML page and status 200, so the status code alone isn't enough."""
+    detail = snippet = ""
+    for attempt in range(1, attempts + 1):
+        try:
+            r = client.get(url)
+        except httpx.HTTPError as e:
+            detail = f"network error: {e.__class__.__name__}"
+        else:
+            if r.status_code == 200 and r.content[:4] == b"PK\x03\x04":
+                return r.content
+            ctype = r.headers.get("content-type", "unknown type")
+            detail = f"HTTP {r.status_code}, {ctype}, {len(r.content):,} bytes"
+            if "text" in ctype or "html" in ctype or r.content[:1] == b"<":
+                text = re.sub(r"<[^>]+>", " ", r.text[:2000])
+                snippet = re.sub(r"\s+", " ", text).strip()[:200]
+        log.warning("Census download attempt %d of %d failed for %s: %s %s",
+                    attempt, attempts, url.rsplit("/", 1)[-1], detail, snippet)
+        if attempt < attempts:
+            time.sleep(5 * attempt)
+    raise CensusError(f"Census didn't send a zip for {url.rsplit('/', 1)[-1]} ({detail})."
+                      + (f" It said: “{snippet[:160]}”" if snippet else ""))
+
+
 def latest_year(client: httpx.Client) -> int:
     html = client.get(TIGER_ROOT).text
     years = sorted({int(y) for y in re.findall(r"TIGER(20\d\d)/", html)}, reverse=True)
@@ -189,8 +219,9 @@ def load_state(state: str, client: httpx.Client | None = None, progress=None) ->
     state = state.upper()
     fips = STATE_FIPS[state]
     own = client is None
-    client = client or httpx.Client(timeout=120, follow_redirects=True,
-                                    headers={"User-Agent": "people-address-book (self-hosted)"})
+    client = client or httpx.Client(timeout=120, follow_redirects=True, headers={
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) people-address-book/1.0 (self-hosted)",
+        "Accept": "application/zip, application/octet-stream, */*"})
     try:
         year = latest_year(client)
         base = f"{TIGER_ROOT}TIGER{year}/ADDRFEAT/"
@@ -201,9 +232,9 @@ def load_state(state: str, client: httpx.Client | None = None, progress=None) ->
         for i, f in enumerate(files, 1):
             if progress:
                 progress(f"{state}: county {i} of {len(files)}")
-            resp = client.get(base + f)
-            resp.raise_for_status()
-            for z5, name, lo, hi in rows_from_addrfeat(resp.content):
+            if i > 1:
+                time.sleep(0.5)  # be gentle with the Census servers
+            for z5, name, lo, hi in rows_from_addrfeat(fetch_zip(client, base + f)):
                 key = (z5, normalize(name))
                 cur = agg.get(key)
                 if cur is None:

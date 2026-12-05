@@ -77,3 +77,26 @@ for line1, zp, want_status, want_line in CASES:
     print("PASS" if ok else "FAIL", f"{line1!r:24} -> {r['status']:9} {r.get('line1', '')!r:22} {[s['line1'] for s in r.get('suggestions', [])] if not ok or want_status == 'unsure' else ''}")
 assert bad == 0
 print(f"{len(CASES)} street cases pass")
+
+# A filter page served with status 200 instead of the file: retried, then reported clearly
+streets.time.sleep = lambda s: None
+calls = {"n": 0}
+REJECT = '<html><head><title>Request Rejected</title></head><body>The requested URL was rejected. Your support ID is: 123</body></html>'
+def flaky(req):
+    u = str(req.url)
+    if u.endswith("tl_2026_42071_addrfeat.zip"):
+        calls["n"] += 1
+        if calls["n"] < 3: return httpx.Response(200, text=REJECT, headers={"content-type": "text/html"})
+        return httpx.Response(200, content=county_zip)
+    return handler(req)
+r = streets.load_state("PA", client=httpx.Client(transport=httpx.MockTransport(flaky)))
+assert r["streets"] == 10 and calls["n"] == 3, (r, calls)
+def always_reject(req):
+    if str(req.url).endswith(".zip"): return httpx.Response(200, text=REJECT, headers={"content-type": "text/html"})
+    return handler(req)
+try:
+    streets.load_state("PA", client=httpx.Client(transport=httpx.MockTransport(always_reject))); raise SystemExit("should fail")
+except streets.CensusError as e:
+    print("reported:", e)
+    assert "tl_2026_42071_addrfeat.zip" in str(e) and "Request Rejected" in str(e) and "HTTP 200, text/html" in str(e)
+print("retry and error reporting OK")
