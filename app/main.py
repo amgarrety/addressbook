@@ -2,6 +2,7 @@ import asyncio
 import csv
 import io
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -23,10 +24,11 @@ from .auth import check_password, ensure_initial_user, get_secret, hash_password
 from .db import DB_PATH, get_db, init_db
 from .ics import FEEDS, build_calendar
 
+logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(name)s: %(message)s")
 HERE = os.path.dirname(__file__)
 BASE_URL = os.environ.get("BASE_URL", "").rstrip("/")
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "1") == "1"
-PUBLIC_PATHS = ("/login", "/static/", "/calendar.ics", "/healthz")
+PUBLIC_PATHS = ("/login", "/static/", "/calendar.ics", "/healthz", "/favicon.ico")
 
 init_db()
 ensure_initial_user()
@@ -128,6 +130,11 @@ def group_rows(db, group_id, include_archived=False):
 
 
 # ---------- auth ----------
+
+@app.get("/favicon.ico")
+def favicon():
+    return RedirectResponse("/static/icon.svg", status_code=301)
+
 
 @app.get("/healthz")
 def healthz():
@@ -794,6 +801,7 @@ def settings_page(request: Request):
     base_url = BASE_URL or str(request.base_url).rstrip("/")
     return render(request, "settings.html", users=users, base_url=base_url, loaded=loaded,
                   streets_progress=streets.progress_message(), streets_running=_streets_thread_alive(),
+                  streets_step=streets.progress_numbers(),
                   usps_on=usps.configured(), usps_queued=usps.queued_count(), usps_used=usps.limiter.used(),
                   usps_limit=usps.HOURLY_LIMIT, status_counts=status_counts)
 
@@ -817,7 +825,7 @@ async def streets_download(request: Request):
         return go("/settings", request, "A street download is already running.", error=True)
     _streets_thread = threading.Thread(target=streets.load_states_job, args=(states,), daemon=True)
     _streets_thread.start()
-    return go("/settings", request, f"Downloading street data for {', '.join(states)}. This page shows progress.")
+    return go("/settings#streets", request, f"Downloading street data for {', '.join(states)}. Progress is in Street data for scanning.")
 
 
 @app.post("/settings/streets/{state}/delete")

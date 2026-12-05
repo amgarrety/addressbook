@@ -308,3 +308,5 @@ input.is-filled { border-color: var(--success); background: color-mix(in srgb, v
 .capture-notes .i { margin-top: 2px; }
 .capture-notes .ok { color: var(--success); } .capture-notes .warn { color: var(--warn); } .capture-notes .fixed { color: var(--primary); }
 .capture-suggestions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.job { display: grid; gap: var(--s2); padding: var(--s3) var(--s4); border-radius: var(--r-control); background: var(--primary-soft); }
+.job-line { display: flex; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; font-size: var(--t-sm); }

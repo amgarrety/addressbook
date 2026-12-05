@@ -230,9 +230,12 @@ def load_state(state: str, client: httpx.Client | None = None, progress=None) ->
 def load_states_job(states: list[str]):
     """Runs in a background thread; progress goes to the meta table for the Settings page."""
     def progress(msg):
+        if msg:
+            log.info(msg)
         with get_db() as db:
             meta_set(db, "streets_progress", msg)
     try:
+        progress(f"Starting download for {', '.join(states)}")
         for st in states:
             r = load_state(st, progress=progress)
             log.info("Loaded %s", r)
@@ -240,6 +243,12 @@ def load_states_job(states: list[str]):
     except Exception as e:  # shown on the Settings page
         log.exception("street download failed")
         progress(f"Error: {e}")
+
+
+def progress_numbers():
+    """(done, total) parsed from a 'PA: county 3 of 67' message, else None."""
+    m = re.search(r"county (\d+) of (\d+)", progress_message())
+    return (int(m.group(1)), int(m.group(2))) if m else None
 
 
 def progress_message() -> str:
