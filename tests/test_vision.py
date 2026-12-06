@@ -22,6 +22,7 @@ def handler(req):
     if state["mode"] == "disabled":
         return httpx.Response(403, json={"error": {"code": 403, "message": "Cloud Vision API has not been used in project 123 before or it is disabled."}})
     return httpx.Response(200, json={"responses": [{"fullTextAnnotation": {"text": ENVELOPE}}]})
+ocr._tesseract = lambda data: {"found": False, "text": "", "line1": "", "city": "", "state": "", "postal_code": ""}  # CI has no Tesseract
 ocr._vision_client = lambda: httpx.Client(transport=httpx.MockTransport(handler))
 
 def photo():
