@@ -55,7 +55,23 @@ for _ in range(4):
 with get_db() as db:
     st = {r["line1"]: (r["usps_status"], bool(r["usps_suggestion"])) for r in db.execute("SELECT * FROM addresses")}
 print("background:", st)
-assert st == {"1907 orchard ln": ("Y", True), "9 Elm Rd": ("N", False), "22 Harbor View Dr": ("D", True), "1 Fake St": ("none", False)}
+# Harbor View matches exactly except for the ZIP+4, which is added without asking; the lower-case
+# Orchard Ln would also change capitals, so it waits for approval
+assert st == {"1907 orchard ln": ("Y", True), "9 Elm Rd": ("N", False), "22 Harbor View Dr": ("D", False), "1 Fake St": ("none", False)}, st
+with get_db() as db: assert db.execute("SELECT postal_code FROM addresses WHERE line1='22 Harbor View Dr'").fetchone()[0] == "21230-5100"
+# An abbreviation is an edit too
+assert usps.zip4_only({"line1": "1907 Orchard Lane", "city": "Lancaster", "state": "PA", "postal_code": "17601"},
+                      {"line1": "1907 Orchard Ln", "city": "Lancaster", "state": "PA", "postal_code": "17601-4123"}) is None
+assert usps.zip4_only({"line1": "1907 Orchard Ln", "city": "Lancaster", "state": "pa", "postal_code": ""},
+                      {"line1": "1907 Orchard Ln", "city": "Lancaster", "state": "PA", "postal_code": "17601-4123"}) == "17601-4123"
+assert usps.zip4_only({"line1": "1907 Orchard Ln", "city": "Lancaster", "state": "PA", "postal_code": "17602"},
+                      {"line1": "1907 Orchard Ln", "city": "Lancaster", "state": "PA", "postal_code": "17601-4123"}) is None
+# Suggestions made before this rule are cleaned up at start-up
+with get_db() as db:
+    db.execute("""UPDATE addresses SET postal_code='21230', usps_suggestion=? WHERE line1='22 Harbor View Dr'""",
+               (json.dumps({"line1": "22 Harbor View Dr", "line2": "", "city": "Baltimore", "state": "MD", "postal_code": "21230-5100"}),))
+    assert usps.apply_zip4_suggestions(db) == 1
+    assert db.execute("SELECT postal_code FROM addresses WHERE line1='22 Harbor View Dr'").fetchone()[0] == "21230-5100"
 home = c.get("/").text
 assert "Addresses to review" in home and home.count('Address not found') + home.count('Post office format') + home.count('House number') >= 3
 page = c.get("/households/1").text

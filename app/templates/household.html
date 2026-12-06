@@ -17,6 +17,33 @@
 </div>
 {% if h.notes %}<p class="notes">{{ h.notes }}</p>{% endif %}
 
+{% if h.followup_since %}
+<section class="panel followup" role="status">
+  <div class="panel-body form">
+    <p style="margin:0"><strong>{{ ui.icon('alert', 'i-sm') }} May be out of date</strong> <span class="muted">· marked {{ h.followup_since }}</span>{% if h.followup_note %}<br>{{ h.followup_note }}{% endif %}</p>
+    <p class="small muted" style="margin:0">What's on file is kept and still used. Lists, labels and exports flag this household until it's marked up to date.</p>
+    <div class="actions">
+      <form method="post" action="/households/{{ h.id }}/followup"><input type="hidden" name="action" value="clear">
+        <button class="btn btn-sm">{{ ui.icon('check', 'i-sm') }}Mark as up to date</button></form>
+    </div>
+    <details class="disclose"><summary>Change the note</summary><div class="disclose-body">
+      <form method="post" action="/households/{{ h.id }}/followup" class="form">
+        <div class="field"><label for="fn2" class="sr-only">Note</label><input id="fn2" name="note" value="{{ h.followup_note or '' }}" placeholder="Heard they moved; ask at the reunion"></div>
+        <div class="actions"><button class="btn btn-sm">Save note</button></div></form></div></details>
+  </div>
+</section>
+{% else %}
+<details class="disclose followup-mark"><summary>{{ ui.icon('alert', 'i-sm') }}Mark as out of date</summary>
+  <div class="disclose-body">
+    <form method="post" action="/households/{{ h.id }}/followup" class="form">
+      <p class="small muted" style="margin:0">For when you know something here is wrong but don't have the new details yet. Nothing is changed; the household is flagged for follow-up, including on printed lists.</p>
+      <div class="field"><label for="fn1">What might be out of date <span class="hint">optional</span></label><input id="fn1" name="note" placeholder="Heard they moved; ask at the reunion"></div>
+      <div class="actions"><button class="btn">{{ ui.icon('alert', 'i-sm') }}Mark as out of date</button></div>
+    </form>
+  </div>
+</details>
+{% endif %}
+
 <section class="panel">
   <div class="panel-head">
     <h2>People and pets <span class="count">{{ active|length }}</span></h2>
@@ -46,6 +73,7 @@
   {% endfor %}
   </ul>
   {% else %}{{ ui.empty('No one here yet.', '/households/' ~ h.id ~ '/members/new', 'Add a person') }}{% endif %}
+  {% if not gone %}<p class="small" style="padding: 0 var(--s4) var(--s3); margin:0"><a href="/households/{{ h.id }}/members/new?past=1">Add someone who used to live here</a></p>{% endif %}
   {% if gone %}
   <details class="disclose"><summary>Archived <span class="count muted">{{ gone|length }}</span></summary>
     <ul class="rows">
@@ -58,6 +86,7 @@
       </a></li>
     {% endfor %}
     </ul>
+    <p class="small" style="padding: 0 var(--s4); margin: var(--s2) 0"><a href="/households/{{ h.id }}/members/new?past=1">Add a past person</a> · <a href="/households/{{ h.id }}/members/new?kind=pet&amp;past=1">Add a past pet</a></p>
   </details>
   {% endif %}
 </section>
@@ -142,7 +171,6 @@
     </div>
   </details>
 
-  {% if history %}
   <details class="disclose"><summary>Address history <span class="count muted">{{ history|length }}</span></summary>
     <ul class="rows">
     {% for a in history %}
@@ -157,8 +185,21 @@
       </li>
     {% endfor %}
     </ul>
+    <details class="disclose"><summary>{{ ui.icon('plus', 'i-sm') }}Add a past address</summary>
+      <div class="disclose-body">
+        <form method="post" action="/households/{{ h.id }}/addresses/new" class="form">
+          <input type="hidden" name="past" value="1">
+          {{ ui.address_fields() }}
+          <div class="field-row">
+            <div class="field"><label for="psd">Lived there from <span class="hint">optional</span></label><input id="psd" name="start_date" type="date"></div>
+            <div class="field"><label for="ped">Until <span class="hint">optional</span></label><input id="ped" name="end_date" type="date"></div>
+          </div>
+          <p class="small muted" style="margin:0">Goes straight into the history. It isn't used for labels or checked with the post office.</p>
+          <div class="actions"><button class="btn btn-primary">Add to history</button></div>
+        </form>
+      </div>
+    </details>
   </details>
-  {% endif %}
 </section>
 
 <section class="panel">

@@ -13,13 +13,15 @@
   .box { width: 13px; height: 13px; border: 1.25px solid #1B2540; border-radius: 2px; display: inline-block; margin-top: 2px; }
   .who { color: #545E73; } .noprint { margin-bottom: 1.5em; } .noprint button { font: inherit; padding: 6px 12px; }
   tr { break-inside: avoid; }
+  .flag { font: 600 8.5pt/1.3 "Public Sans", system-ui, sans-serif; color: #8A3B00; margin-top: 3px; }
   @media print { .noprint { display: none; } body { margin: 0; } @page { margin: 0.5in; } }
 </style></head>
 <body>
 <p class="noprint"><button onclick="print()">Print checklist</button> <a href="/groups/{{ g.id }}">Back to {{ g.name }}</a>
   <form style="display:inline; margin-left: 1em"><input type="hidden" name="zip4" value="0"><label><input type="checkbox" name="zip4" value="1" {{ 'checked' if zip4 }} onchange="this.form.submit()"> Show ZIP+4</label></form></p>
 <h1>{{ g.name }}</h1>
-<div class="meta">{{ rows|length }} households, printed {{ today.strftime('%B %-d, %Y') }}</div>
+{% set stale = rows|selectattr('h.followup_since')|list %}
+<div class="meta">{{ rows|length }} households, printed {{ today.strftime('%B %-d, %Y') }}{% if stale %}. <strong class="flag">{{ stale|length }} marked “may be out of date”: check before writing.</strong>{% endif %}</div>
 <table>
 <thead><tr><th style="width:24px"><span style="position:absolute;left:-9999px">Done</span></th><th>Envelope</th><th>Address</th><th>Household</th></tr></thead>
 <tbody>
@@ -27,7 +29,8 @@
 <tr>
   <td><span class="box"></span></td>
   <td class="env"><strong style="font-weight:600">{{ mailing_name(r.h) }}</strong></td>
-  <td class="env">{% if r.addr %}{% for l in format_address(r.addr, zip4) %}{{ l }}<br>{% endfor %}{% else %}<em>No address on file</em>{% endif %}</td>
+  <td class="env">{% if r.addr %}{% for l in format_address(r.addr, zip4) %}{{ l }}<br>{% endfor %}{% else %}<em>No address on file</em>{% endif %}
+    {% if r.h.followup_since %}<div class="flag">⚠ MAY BE OUT OF DATE{{ ': ' ~ r.h.followup_note if r.h.followup_note }}</div>{% endif %}</td>
   <td class="who">
     {% for m in r.members if m.kind == 'person' %}{{ m.first_name }}{% if not loop.last %}, {% endif %}{% endfor %}
     {% set pets = r.members|selectattr('kind', 'equalto', 'pet')|list %}

@@ -30,6 +30,7 @@
           {% if pets %}<span>{{ ui.icon('paw') }}{{ pets|join(', ') }}</span>{% endif %}
           {% if it.addr %}<span>{{ ui.icon('pin') }}{{ it.addr.city or it.addr.line1 }}{{ ', ' ~ it.addr.state if it.addr.state }}</span>
           {% else %}<span class="text-warn">{{ ui.icon('alert') }}No address</span>{% endif %}
+          {% if it.h.followup_since %}<span class="text-warn">{{ ui.icon('alert') }}May be out of date</span>{% endif %}
         </span>
       </span>
     </a></li>

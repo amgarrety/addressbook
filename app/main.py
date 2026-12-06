@@ -198,13 +198,16 @@ def dashboard(request: Request):
             """SELECT h.* FROM households h WHERE h.archived = 0 AND NOT EXISTS
                (SELECT 1 FROM addresses a WHERE a.household_id = h.id AND a.is_current = 1)
                ORDER BY h.name COLLATE NOCASE""").fetchall()
+        followup = db.execute("SELECT * FROM households WHERE archived = 0 AND followup_since IS NOT NULL "
+                              "ORDER BY followup_since, name COLLATE NOCASE").fetchall()
         review = db.execute(
             """SELECT h.*, a.usps_status, a.usps_suggestion, a.street_status, a.street_suggestion FROM addresses a JOIN households h ON h.id = a.household_id
                WHERE h.archived = 0 AND a.is_current = 1
                  AND (a.usps_suggestion IS NOT NULL OR a.usps_status IN ('N', 'S', 'D', 'none')
                       OR a.street_suggestion IS NOT NULL OR a.street_status = 'unknown')
                ORDER BY h.name COLLATE NOCASE""").fetchall()
-    return render(request, "dashboard.html", events=events, counts=counts, no_address=no_address, review=review)
+    return render(request, "dashboard.html", events=events, counts=counts, no_address=no_address, review=review,
+                  followup=followup)
 
 
 @app.get("/households", response_class=HTMLResponse)
@@ -318,6 +321,23 @@ def household_delete(request: Request, hid: int):
     return go("/households", request, f"Deleted {h['name']}.")
 
 
+@app.post("/households/{hid}/followup")
+async def household_followup(request: Request, hid: int):
+    """Mark a household as possibly out of date (keeping what's on file) or as up to date again."""
+    form = await request.form()
+    with get_db() as db:
+        h = one(db, "SELECT * FROM households WHERE id=?", hid)
+        if form.get("action") == "clear":
+            db.execute("UPDATE households SET followup_since=NULL, followup_note=NULL WHERE id=?", (hid,))
+            msg = "Marked as up to date."
+        else:
+            db.execute("UPDATE households SET followup_since=COALESCE(followup_since, ?), followup_note=? WHERE id=?",
+                       (date.today().isoformat(), val(form, "note"), hid))
+            msg = ("Note updated." if h["followup_since"] else
+                   "Marked as out of date. Everything on file is kept, and lists will flag it until it's updated.")
+    return go(f"/households/{hid}", request, msg)
+
+
 @app.post("/households/{hid}/merge")
 async def household_merge(request: Request, hid: int):
     """Fold this household into another: its people, pets, dates, groups and card history move over,
@@ -398,10 +418,10 @@ def member_values(form):
 
 
 @app.get("/households/{hid}/members/new", response_class=HTMLResponse)
-def member_new_page(request: Request, hid: int, kind: str = "person"):
+def member_new_page(request: Request, hid: int, kind: str = "person", past: int = 0):
     with get_db() as db:
         h = one(db, "SELECT * FROM households WHERE id=?", hid)
-    return render(request, "member_form.html", h=h, m=None, kind=kind)
+    return render(request, "member_form.html", h=h, m=None, kind=kind, past=bool(past))
 
 
 @app.post("/households/{hid}/members/new")
@@ -410,6 +430,8 @@ async def member_new(request: Request, hid: int):
     v = member_values(form)
     if not v["first_name"]:
         return go(f"/households/{hid}/members/new?kind={v['kind']}", request, "First name is required.", error=True)
+    if form.get("past") == "1":   # a past member, added for the record
+        v["archived"], v["archived_reason"], v["archived_date"] = 1, val(form, "reason") or "Other", val(form, "past_date")
     with get_db() as db:
         one(db, "SELECT id FROM households WHERE id=?", hid)
         cols = ", ".join(v)
@@ -529,6 +551,11 @@ async def address_new(request: Request, hid: int):
         if make_current:  # the old current address moves to history
             db.execute("UPDATE addresses SET is_current=0, end_date=COALESCE(end_date, ?) "
                        "WHERE household_id=? AND is_current=1", (today, hid))
+        if form.get("past") == "1":   # an earlier address, added for the record: never current, not verified
+            db.execute(f"INSERT INTO addresses(household_id, {', '.join(v)}, is_current, start_date, end_date, "
+                       f"street_queued) VALUES (?, {', '.join('?' * len(v))}, 0, ?, ?, 0)",
+                       (hid, *v.values(), val(form, "start_date"), val(form, "end_date")))
+            return go(f"/households/{hid}", request, "Past address added to the history.")
         aid = db.execute(f"INSERT INTO addresses(household_id, {', '.join(v)}, is_current, start_date) "
                          f"VALUES (?, {', '.join('?' * len(v))}, ?, ?)",
                          (hid, *v.values(), int(make_current), today)).lastrowid
@@ -930,6 +957,12 @@ def zip4_choice(db, zip4: int | None) -> bool:
     return meta_get(db, "print_zip4", "0") == "1"
 
 
+def followup_text(h) -> str:
+    if not h["followup_since"]:
+        return ""
+    return "Yes, since " + h["followup_since"] + (f": {h['followup_note']}" if h["followup_note"] else "")
+
+
 @app.get("/groups/{gid}/print", response_class=HTMLResponse)
 def group_print(request: Request, gid: int, zip4: int | None = None):
     with get_db() as db:
@@ -959,7 +992,7 @@ def group_csv(gid: int):
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["Mailing name", "Household", "People", "Pets", "Address 1", "Address 2", "City", "State",
-                "ZIP", "Country", "Emails", "Phones"])
+                "ZIP", "Country", "Emails", "Phones", "May be out of date"])
     for r in rows:
         a, ms = r["addr"], r["members"]
         w.writerow([logic.mailing_name(r["h"]), r["h"]["name"],
@@ -967,7 +1000,8 @@ def group_csv(gid: int):
                     ", ".join(m["first_name"] for m in ms if m["kind"] == "pet"),
                     *(a[k] if a else "" for k in ("line1", "line2", "city", "state", "postal_code", "country")),
                     "; ".join(m["email"] for m in ms if m["email"]),
-                    "; ".join(m["phone"] for m in ms if m["phone"])])
+                    "; ".join(m["phone"] for m in ms if m["phone"]),
+                    followup_text(r["h"])])
     fname = "".join(c if c.isalnum() else "_" for c in g["name"]) + ".csv"
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})
@@ -1184,7 +1218,8 @@ def backup():
 def export_all():
     with get_db() as db:
         rows = db.execute(
-            """SELECT h.name AS household, h.mailing_name, m.kind, m.first_name, m.middle_name, m.last_name,
+            """SELECT h.name AS household, h.mailing_name, h.followup_since AS out_of_date_since,
+                      h.followup_note AS out_of_date_note, m.kind, m.first_name, m.middle_name, m.last_name,
                       REPLACE(m.other_names, char(10), '; ') AS other_names, m.nickname, m.species, m.birth_month, m.birth_day, m.birth_year,
                       m.email, m.phone, m.archived, m.archived_reason,
                       a.line1, a.line2, a.city, a.state, a.postal_code, a.country

@@ -47,6 +47,18 @@
 </section>
 {% endif %}
 
+{% if followup %}
+<section class="panel">
+  <div class="panel-head"><h2>{{ ui.icon('alert') }}Needs follow-up <span class="count">{{ followup|length }}</span></h2></div>
+  <ul class="rows">
+    {% for h in followup %}
+    <li><a class="row" href="/households/{{ h.id }}">{{ ui.stamp(h) }}<span class="row-main"><span class="row-title">{{ h.name }}</span>
+      <span class="row-sub">{{ h.followup_note or 'Marked out of date' }} · since {{ h.followup_since }}</span></span><span class="row-end">{{ ui.icon('forward', 'i-sm') }}</span></a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
 {% if no_address %}
 <section class="panel">
   <div class="panel-head"><h2>{{ ui.icon('alert') }}Missing an address <span class="count">{{ no_address|length }}</span></h2></div>

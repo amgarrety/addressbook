@@ -130,6 +130,34 @@ def differs(saved: dict, std: dict) -> bool:
     return any(n(saved.get(k)) != n(std.get(k)) for k in ("line1", "line2", "city", "state", "postal_code"))
 
 
+def zip4_only(saved: dict, std: dict) -> str | None:
+    """The ZIP+4 to add when the post office's version is the saved address exactly (extra spaces and
+    the state's capitals aside) plus a ZIP+4. None when anything else would change, including an
+    abbreviation or capitalization, so that still waits for approval."""
+    def n(v, upper=False):
+        v = " ".join((v or "").split())
+        return v.upper() if upper else v
+    if any(n(saved.get(k)) != n(std.get(k)) for k in ("line1", "line2", "city")) or \
+            n(saved.get("state"), True) != n(std.get("state"), True):
+        return None
+    have, new = (saved.get("postal_code") or "").strip(), (std.get("postal_code") or "").strip()
+    if re.fullmatch(r"\d{5}-\d{4}", new) and (have in ("", new[:5])):
+        return new
+    return None
+
+
+def apply_zip4_suggestions(db) -> int:
+    """Adds the ZIP+4 to saved addresses whose only pending suggestion is the ZIP+4 (run at start-up for
+    suggestions made before this rule)."""
+    n = 0
+    for a in db.execute("SELECT * FROM addresses WHERE usps_suggestion IS NOT NULL").fetchall():
+        z = zip4_only(dict(a), json.loads(a["usps_suggestion"]))
+        if z:
+            db.execute("UPDATE addresses SET postal_code = ?, usps_suggestion = NULL WHERE id = ?", (z, a["id"]))
+            n += 1
+    return n
+
+
 # ---------- saved addresses: background checking ----------
 
 def check_saved(address_id: int, background: bool = True) -> str:
@@ -146,9 +174,14 @@ def check_saved(address_id: int, background: bool = True) -> str:
         log.warning("Address check failed for address %s: %s", address_id, e)
         res = {"status": "error", "message": str(e)}
     suggestion = None
+    zip4 = None
     if res.get("fields") and res["status"] in ("Y", "D", "S") and differs(saved, res["fields"]):
-        suggestion = json.dumps(res["fields"])
+        zip4 = zip4_only(saved, res["fields"])
+        if not zip4:                       # anything beyond adding the ZIP+4 needs approval
+            suggestion = json.dumps(res["fields"])
     with get_db() as db:
+        if zip4:
+            db.execute("UPDATE addresses SET postal_code = ? WHERE id = ?", (zip4, address_id))
         db.execute("""UPDATE addresses SET usps_status = ?, usps_checked_at = ?, usps_suggestion = ?, usps_queued = 0
                       WHERE id = ?""",
                    (res["status"], datetime.now().isoformat(timespec="seconds"), suggestion, address_id))
@@ -202,6 +235,9 @@ async def worker(interval: float = INTERVAL):
         log.info("GOOGLE_MAPS_API_KEY not set; address verification is off")
         return
     log.info("Address verification uses Google Address Validation (USPS CASS)")
+    with get_db() as db:
+        if n := apply_zip4_suggestions(db):
+            log.info("Added the ZIP+4 to %s addresses that needed nothing else", n)
     while True:
         with get_db() as db:
             row = db.execute("SELECT id FROM addresses WHERE usps_queued = 1 ORDER BY id LIMIT 1").fetchone()

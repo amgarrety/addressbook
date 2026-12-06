@@ -247,3 +247,53 @@ assert "Holland, Ross &amp; Emily" in c.get("/households?q=Kim+Smith").text
 form = c.get(f"/members/{old}/edit").text
 assert form.count('name="other_names"') == 2 and "Add another name" in form
 print("OTHER NAMES PASS")
+
+# --- Out of date flag, past records, field order ---
+with get_db() as db:
+    hid = db.execute("INSERT INTO households(name, mailing_name) VALUES ('Park, Ann', 'Ann Park')").lastrowid
+    db.execute("INSERT INTO addresses(household_id, line1, city, state, postal_code, is_current) VALUES (?, '5 Pine St', 'York', 'PA', '17401-2233', 1)", (hid,))
+    g = db.execute("INSERT INTO groups(name) VALUES ('Flag test')").lastrowid
+    db.execute("INSERT INTO group_members VALUES (?, ?)", (g, hid))
+assert "Mark as out of date" in c.get(f"/households/{hid}").text
+r = c.post(f"/households/{hid}/followup", data={"note": "Heard they moved to Ohio"})
+assert "May be out of date" in r.text and "Heard they moved to Ohio" in r.text and "Mark as up to date" in r.text
+with get_db() as db:
+    h = db.execute("SELECT * FROM households WHERE id=?", (hid,)).fetchone()
+    assert h["followup_since"] and db.execute("SELECT line1 FROM addresses WHERE household_id=? AND is_current=1", (hid,)).fetchone()[0] == "5 Pine St"
+assert "Needs follow-up" in c.get("/").text
+assert "May be out of date" in c.get("/households").text
+assert "May be out of date: Heard they moved to Ohio" in c.get(f"/groups/{g}").text
+pr = c.get(f"/groups/{g}/print").text
+assert "MAY BE OUT OF DATE: Heard they moved to Ohio" in pr and "1 marked" in pr and "5 Pine St" in pr
+lab = c.get(f"/groups/{g}/labels").text
+assert "1 may be out of date" in lab and 'class="label stale"' in lab and "5 Pine St" in lab
+assert "Heard they moved to Ohio" in c.get(f"/groups/{g}/export.csv").text
+assert "out_of_date_since" in c.get("/export/all.csv").text
+c.post(f"/households/{hid}/followup", data={"note": "Moved to Columbus"})
+with get_db() as db: assert db.execute("SELECT followup_note FROM households WHERE id=?", (hid,)).fetchone()[0] == "Moved to Columbus"
+c.post(f"/households/{hid}/followup", data={"action": "clear"})
+assert "May be out of date" not in c.get(f"/groups/{g}/print").text and "Needs follow-up" not in c.get("/").text
+print("FOLLOW-UP FLAG PASS")
+
+# Past address with dates: straight into history, not current, not checked
+r = c.post(f"/households/{hid}/addresses/new", data={"past": "1", "line1": "12 Old Rd", "city": "Dover", "state": "PA", "postal_code": "17315",
+                                                    "start_date": "2010-06-01", "end_date": "2018-08-15"})
+assert "Past address added" in r.text
+with get_db() as db:
+    a = db.execute("SELECT * FROM addresses WHERE line1='12 Old Rd'").fetchone()
+    assert (a["is_current"], a["start_date"], a["end_date"], a["street_queued"]) == (0, "2010-06-01", "2018-08-15", 0)
+    assert db.execute("SELECT line1 FROM addresses WHERE household_id=? AND is_current=1", (hid,)).fetchone()[0] == "5 Pine St"
+assert "2010-06-01 to 2018-08-15" in c.get(f"/households/{hid}").text
+# Past person and pet
+form = c.get(f"/households/{hid}/members/new?past=1").text
+assert "no longer in the household" in form and 'id="past" checked' in form
+assert form.index('name="first_name"') < form.index('name="middle_name"') < form.index('name="last_name"')
+c.post(f"/households/{hid}/members/new", data={"kind": "person", "first_name": "Sam", "last_name": "Park", "past": "1", "reason": "Moved out", "past_date": "2019-05-01"})
+c.post(f"/households/{hid}/members/new", data={"kind": "pet", "first_name": "Rex", "species": "Dog", "past": "1", "reason": "Passed away"})
+c.post(f"/households/{hid}/members/new", data={"kind": "person", "first_name": "Ann", "last_name": "Park"})
+with get_db() as db:
+    ms = {r["first_name"]: (r["archived"], r["archived_reason"], r["archived_date"]) for r in db.execute("SELECT * FROM members WHERE household_id=?", (hid,))}
+assert ms == {"Sam": (1, "Moved out", "2019-05-01"), "Rex": (1, "Passed away", None), "Ann": (0, None, None)}, ms
+page = c.get(f"/households/{hid}").text
+assert "Archived" in page and "Add a past pet" in page
+print("PAST RECORDS PASS")

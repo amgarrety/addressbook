@@ -326,3 +326,9 @@ input.is-filled { border-color: var(--success); background: color-mix(in srgb, v
   border-radius: var(--r-panel); box-shadow: 0 4px 16px rgba(27, 37, 64, .12); }
 @media (min-width: 960px) { .import-bar { bottom: var(--s4); } }
 .addr-pick { margin-top: var(--s2); min-height: 38px; padding: 6px 10px; font-size: var(--t-sm); }
+
+/* Household marked "may be out of date" */
+.panel.followup { background: var(--warn-soft); border-color: var(--warn); }
+.panel.followup strong { color: var(--warn); }
+.followup-mark { margin-bottom: var(--s4); }
+.followup-mark > summary { color: var(--ink-2); font-size: var(--t-sm); }

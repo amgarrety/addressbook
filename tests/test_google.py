@@ -74,7 +74,7 @@ with get_db() as db: ids = [r[0] for r in db.execute("SELECT id FROM addresses W
 for aid in ids: usps.check_saved(aid)
 with get_db() as db:
     st = {r["line1"]: (r["usps_status"], bool(r["usps_suggestion"])) for r in db.execute("SELECT * FROM addresses")}
-assert st == {"1907 orchard ln": ("Y", True), "9 Elm Rd": ("N", False), "22 Harbor View Dr": ("D", True)}, st
+assert st == {"1907 orchard ln": ("Y", True), "9 Elm Rd": ("N", False), "22 Harbor View Dr": ("D", False)}, st
 print("background OK:", st)
 
 # 4. Errors: a bad key or a disabled API is reported plainly and not cached

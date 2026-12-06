@@ -156,7 +156,9 @@ def get_db():
 
 # Columns added after the first release. Each is added once if missing.
 MIGRATIONS = {
-    "households": {"import_id": "TEXT"},   # which contacts import created it, for Undo
+    "households": {"import_id": "TEXT",   # which contacts import created it, for Undo
+                   "followup_since": "TEXT",    # date someone marked it out of date; NULL when it's fine
+                   "followup_note": "TEXT"},    # what might be out of date   # which contacts import created it, for Undo
     "members": {"import_id": "TEXT",
                 "other_names": "TEXT"},   # previous or other last names, one per line (replaces maiden_name)
     "street_states": {

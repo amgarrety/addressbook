@@ -31,7 +31,8 @@
       {% set l = log.get(r.h.id) %}{% set p = prev.get(r.h.id) %}
       <tr>
         <td><a class="envelope-name" href="/households/{{ r.h.id }}">{{ mailing_name(r.h) }}</a>
-          {% if not r.addr %}<div class="small text-warn">No address</div>{% endif %}</td>
+          {% if not r.addr %}<div class="small text-warn">No address</div>{% endif %}
+          {% if r.h.followup_since %}<div class="small text-warn">{{ ui.icon('alert', 'i-sm') }}May be out of date{{ ': ' ~ r.h.followup_note if r.h.followup_note }}</div>{% endif %}</td>
         <td><input type="checkbox" data-h="{{ r.h.id }}" data-f="sent" {% if l and l.sent %}checked{% endif %} aria-label="Sent to {{ mailing_name(r.h) }}"></td>
         <td><input type="checkbox" data-h="{{ r.h.id }}" data-f="received" {% if l and l.received %}checked{% endif %} aria-label="Received from {{ mailing_name(r.h) }}"></td>
         <td class="muted">{% if p and p.received %}{{ ui.icon('check', 'i-sm') }}<span class="sr-only">Sent one in {{ year - 1 }}</span>{% endif %}</td>

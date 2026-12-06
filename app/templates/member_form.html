@@ -8,8 +8,8 @@
   <h1>{{ 'Edit ' ~ m.first_name if m else ('Add a pet' if is_pet else 'Add a person') }}</h1>
   {% if not m %}
   <nav class="segmented" aria-label="Type">
-    <a href="?kind=person" {% if not is_pet %}aria-current="true"{% endif %}>Person</a>
-    <a href="?kind=pet" {% if is_pet %}aria-current="true"{% endif %}>Pet</a>
+    <a href="?kind=person{{ '&past=1' if past }}" {% if not is_pet %}aria-current="true"{% endif %}>Person</a>
+    <a href="?kind=pet{{ '&past=1' if past }}" {% if is_pet %}aria-current="true"{% endif %}>Pet</a>
   </nav>
   {% endif %}
 </div>
@@ -26,8 +26,8 @@
   {% else %}
     <div class="field-row">
       <div class="field"><label for="fn">First name</label><input id="fn" name="first_name" value="{{ m.first_name if m else '' }}" required {% if not m %}autofocus{% endif %} autocomplete="off"></div>
+      <div class="field"><label for="mn">Middle name <span class="hint">optional</span></label><input id="mn" name="middle_name" value="{{ m.middle_name or '' if m }}" autocomplete="off"></div>
       <div class="field"><label for="ln">Last name</label><input id="ln" name="last_name" autocomplete="off" value="{{ m.last_name or '' if m else (h.name.split(',')[0] if ',' in h.name else '') }}"></div>
-      <div class="field"><label for="mn">Middle name <span class="hint">optional</span></label><input id="mn" name="middle_name" value="{{ m.middle_name or '' if m }}"></div>
       <div class="field"><label for="nn">Goes by <span class="hint">optional</span></label><input id="nn" name="nickname" value="{{ m.nickname or '' if m }}"></div>
     </div>
     <div class="field" id="other-names"><span class="label">Other names <span class="hint">maiden or earlier married names, searchable</span></span>
@@ -50,6 +50,17 @@
     </div>
   {% endif %}
     <div class="field"><label for="nt">Notes</label><textarea id="nt" name="notes" rows="2" placeholder="{{ 'Gift ideas, allergies, how you know them' if not is_pet }}">{{ m.notes or '' if m }}</textarea></div>
+  {% if not m %}
+    <label class="check"><input type="checkbox" name="past" value="1" id="past" {{ 'checked' if past }}
+      onchange="document.getElementById('past-fields').hidden = !this.checked"> {{ 'This pet is' if is_pet else 'This person is' }} no longer in the household <span class="hint">for the record</span></label>
+    <div class="field-row" id="past-fields" {{ '' if past else 'hidden' }}>
+      <div class="field"><label for="pr">Reason</label><select id="pr" name="reason">
+        {% if is_pet %}<option>Passed away</option><option>Rehomed</option>
+        {% else %}<option>Moved out</option><option>Passed away</option><option>Divorced or separated</option><option>Lost touch</option>{% endif %}
+        <option>Other</option></select></div>
+      <div class="field"><label for="pd">When <span class="hint">optional</span></label><input id="pd" name="past_date" type="date"></div>
+    </div>
+  {% endif %}
   </div></section>
   <div class="actions">
     <button class="btn btn-primary">{{ 'Save changes' if m else ('Add pet' if is_pet else 'Add person') }}</button>
