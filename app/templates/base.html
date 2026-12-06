@@ -20,7 +20,8 @@
 <header class="topbar">
   <a class="wordmark" href="/">People</a>
   <a class="icon-btn" href="/households?search=1" aria-label="Search">{{ ui.icon('search') }}</a>
-  <a class="icon-btn" href="/settings" aria-label="Settings">{{ ui.icon('settings') }}</a>
+  {% if is_admin %}<a class="icon-btn" href="/settings" aria-label="Settings">{{ ui.icon('settings') }}</a>
+  {% else %}<a class="icon-btn" href="/account" aria-label="Your account">{{ ui.icon('user') }}</a>{% endif %}
 </header>
 <nav class="tabbar" aria-label="Main">
   <a class="wordmark" href="/">People</a>
@@ -30,7 +31,8 @@
   <a href="/groups" {% if section == 'groups' %}aria-current="page"{% endif %}>{{ ui.icon("groups") }}Groups</a>
   <a href="/reminders" {% if section == 'reminders' %}aria-current="page"{% endif %}>{{ ui.icon('reminders') }}Reminders</a>
   <span class="spacer sidebar-only"></span>
-  <a class="sidebar-only" href="/settings" {% if section == 'settings' %}aria-current="page"{% endif %}>{{ ui.icon('settings') }}Settings</a>
+  <a class="sidebar-only" href="/account" {% if section == 'account' %}aria-current="page"{% endif %}>{{ ui.icon('user') }}Your account</a>
+  {% if is_admin %}<a class="sidebar-only" href="/settings" {% if section == 'settings' %}aria-current="page"{% endif %}>{{ ui.icon('settings') }}Settings</a>{% endif %}
 </nav>
 {% endif %}
 <main>

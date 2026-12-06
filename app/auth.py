@@ -11,7 +11,17 @@ def hash_password(pw: str) -> str:
     return bcrypt.hashpw(pw.encode(), bcrypt.gensalt()).decode()
 
 
+ROLES = ("admin", "user")
+
+
+def has_password(u) -> bool:
+    """Accounts can be created without a password; the person sets one when they first sign in."""
+    return bool(u["password_hash"])
+
+
 def check_password(pw: str, hashed: str) -> bool:
+    if not hashed:
+        return False
     try:
         return bcrypt.checkpw(pw.encode(), hashed.encode())
     except ValueError:
@@ -40,7 +50,7 @@ def ensure_initial_user():
         if db.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
             return
         if user and pw:
-            db.execute("INSERT INTO users(username, password_hash) VALUES (?, ?)",
+            db.execute("INSERT INTO users(username, password_hash, role) VALUES (?, ?, 'admin')",
                        (user.strip().lower(), hash_password(pw)))
 
 

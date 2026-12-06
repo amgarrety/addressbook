@@ -156,6 +156,10 @@ def get_db():
 
 # Columns added after the first release. Each is added once if missing.
 MIGRATIONS = {
+    "users": {
+        "role": "TEXT NOT NULL DEFAULT 'admin'",  # admin or user; accounts from before roles are admins
+        "pw_version": "INTEGER NOT NULL DEFAULT 0",  # bumped when the password changes, signing out old sessions
+    },
     "households": {"import_id": "TEXT",   # which contacts import created it, for Undo
                    "followup_since": "TEXT",    # date someone marked it out of date; NULL when it's fine
                    "followup_note": "TEXT"},    # what might be out of date   # which contacts import created it, for Undo

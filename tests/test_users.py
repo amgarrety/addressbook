@@ -1,0 +1,79 @@
+"""Accounts: admin and user roles, accounts without a password, first sign-in, admin resets."""
+import os, shutil, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+D = "/tmp/people-users-test"; shutil.rmtree(D, ignore_errors=True); os.makedirs(D)
+os.environ.update(DATA_DIR=D, COOKIE_SECURE="0", INITIAL_USERNAME="admin", INITIAL_PASSWORD="admin-pass-1")
+from fastapi.testclient import TestClient
+from app import main
+from app.db import get_db
+
+admin = TestClient(main.app)
+admin.post("/login", data={"username": "admin", "password": "admin-pass-1"})
+assert "Accounts" in admin.get("/settings").text
+
+# Create a user with no password
+r = admin.post("/settings/users", data={"username": "Kate", "role": "user", "password": ""})
+assert "choose a password the first time" in r.text and "Waiting to choose a password" in r.text
+with get_db() as db:
+    k = db.execute("SELECT * FROM users WHERE username='kate'").fetchone()
+    assert k["password_hash"] == "" and k["role"] == "user"
+
+# Nobody can sign in to it with a password; the first sign-in leads to choosing one
+kate = TestClient(main.app)
+r = kate.post("/login", data={"username": "kate", "password": "anything"})
+assert r.url.path == "/login/setup" and "Welcome, kate" in r.text
+assert kate.get("/households", follow_redirects=False).status_code == 303          # not signed in yet
+r = kate.post("/login/setup", data={"new": "short", "again": "short"}); assert "at least 10" in r.text
+r = kate.post("/login/setup", data={"new": "kate-pass-123", "again": "kate-pass-12"}); assert "match" in r.text
+r = kate.post("/login/setup", data={"new": "kate-pass-123", "again": "kate-pass-123", })
+assert r.url.path == "/" and "Password set" in r.text
+# The setup page can't be used again to change it
+other = TestClient(main.app)
+r = other.post("/login", data={"username": "kate", "password": ""}); assert "Wrong username or password" in r.text
+assert other.get("/login/setup", follow_redirects=False).headers["location"] == "/login"
+
+# Users can do everything but Settings
+assert kate.get("/households").status_code == 200 and kate.get("/groups").status_code == 200
+assert kate.post("/households/new", data={"name": "Test, Kate"}).status_code == 200
+for path in ("/settings", "/settings/backup"):
+    r = kate.get(path); assert r.url.path == "/" and "only available to admins" in r.text, path
+r = kate.post("/settings/users", data={"username": "sneaky", "role": "admin"}); assert "only available to admins" in r.text
+r = kate.post("/import-undo"); assert "only available to admins" in r.text
+with get_db() as db: assert not db.execute("SELECT 1 FROM users WHERE username='sneaky'").fetchone()
+home = kate.get("/").text
+assert 'href="/settings"' not in home and 'href="/account"' in home
+assert 'href="/settings"' in admin.get("/").text
+# They can change their own password on Your account
+r = kate.post("/account/password", data={"current": "kate-pass-123", "new": "kate-pass-456"}); assert "Password changed" in r.text
+assert kate.get("/households").status_code == 200   # this device stays signed in
+
+# Admin sets, then clears, the password; each ends Kate's sessions
+with get_db() as db: kid = db.execute("SELECT id FROM users WHERE username='kate'").fetchone()[0]
+r = admin.post(f"/settings/users/{kid}/password", data={"password": "admin-set-789"}); assert "Password set for kate" in r.text
+assert kate.get("/households", follow_redirects=False).status_code == 303
+assert kate.post("/login", data={"username": "kate", "password": "admin-set-789"}).url.path == "/"
+r = admin.post(f"/settings/users/{kid}/password", data={"action": "clear"}); assert "choose a new one" in r.text
+assert kate.get("/households", follow_redirects=False).status_code == 303
+assert kate.post("/login", data={"username": "kate", "password": "admin-set-789"}).url.path == "/login/setup"
+
+# Account created with a password works straight away
+admin.post("/settings/users", data={"username": "lee", "role": "admin", "password": "lee-pass-0001"})
+lee = TestClient(main.app)
+assert lee.post("/login", data={"username": "lee", "password": "lee-pass-0001"}).url.path == "/"
+assert lee.get("/settings").url.path == "/settings"
+
+# Roles: promote and demote; always one admin left; can't demote yourself
+admin.post(f"/settings/users/{kid}/role", data={"role": "admin"})
+with get_db() as db: assert db.execute("SELECT role FROM users WHERE id=?", (kid,)).fetchone()[0] == "admin"
+admin.post(f"/settings/users/{kid}/role", data={"role": "user"})
+with get_db() as db:
+    aid = db.execute("SELECT id FROM users WHERE username='admin'").fetchone()[0]
+    lid = db.execute("SELECT id FROM users WHERE username='lee'").fetchone()[0]
+r = admin.post(f"/settings/users/{aid}/role", data={"role": "user"}); assert "Another admin" in r.text
+admin.post(f"/settings/users/{lid}/delete")
+r = lee.get("/households", follow_redirects=False); assert r.status_code == 303          # removed account is signed out
+with get_db() as db:
+    db.execute("UPDATE users SET role='admin' WHERE id=?", (kid,))
+r = admin.post(f"/settings/users/{kid}/role", data={"role": "user"}); assert "is now a user" in r.text
+r = admin.post(f"/settings/users/{aid}/delete"); assert "delete yourself" in r.text
+print("USERS TESTS PASS")

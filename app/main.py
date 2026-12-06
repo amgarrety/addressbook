@@ -19,7 +19,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import addrcheck, addrparse, check, google_addr, importer, logic, notify, ocr, streets, usps
-from .auth import check_password, ensure_initial_user, get_secret, hash_password, throttle
+from .auth import ROLES, check_password, ensure_initial_user, get_secret, has_password, hash_password, throttle
 from .db import DB_PATH, get_db, init_db, meta_get, meta_set
 from .ics import FEEDS, build_calendar
 
@@ -28,6 +28,7 @@ HERE = os.path.dirname(__file__)
 BASE_URL = os.environ.get("BASE_URL", "").rstrip("/")
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "1") == "1"
 PUBLIC_PATHS = ("/login", "/static/", "/calendar.ics", "/healthz", "/favicon.ico")
+ADMIN_PATHS = ("/settings", "/import-undo")  # everything on the Settings page
 
 init_db()
 ensure_initial_user()
@@ -61,10 +62,24 @@ async def guard(request: Request, call_next):
         origin = request.headers.get("origin") or request.headers.get("referer")
         if origin and urlparse(origin).netloc != request.headers.get("host"):
             return PlainTextResponse("Cross-origin request blocked", status_code=403)
-    if not path.startswith(PUBLIC_PATHS) and not request.session.get("uid"):
+    request.state.role = None
+    if path.startswith(PUBLIC_PATHS):
+        return await call_next(request)
+    uid = request.session.get("uid")
+    if uid:
+        with get_db() as db:
+            u = db.execute("SELECT role, pw_version FROM users WHERE id = ?", (uid,)).fetchone()
+        if not u or u["pw_version"] != request.session.get("pv", 0):
+            request.session.clear()   # account removed or its password reset: sign in again
+            uid = None
+        else:
+            request.session["role"] = request.state.role = u["role"]
+    if not uid:
         nxt = path + (f"?{request.url.query}" if request.url.query else "")
         dest = f"/login?next={quote(nxt)}" if request.method == "GET" and path != "/" else "/login"
         return RedirectResponse(dest, status_code=303)
+    if path.startswith(ADMIN_PATHS) and request.state.role != "admin":
+        return go("/", request, "Settings are only available to admins.", error=True)
     return await call_next(request)
 
 
@@ -93,6 +108,7 @@ def num(form, key):
 def render(request, name, **ctx):
     ctx["flash"] = request.session.pop("flash", None)
     ctx["user"] = request.session.get("username")
+    ctx["is_admin"] = getattr(request.state, "role", None) == "admin"
     return templates.TemplateResponse(request, name, ctx)
 
 
@@ -163,16 +179,89 @@ async def login(request: Request):
     username = (val(form, "username") or "").lower()
     with get_db() as db:
         u = db.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+    if u and not has_password(u):   # first sign-in: they choose their password
+        request.session.clear()
+        request.session.update(setup_uid=u["id"], setup_next=safe_next(form.get("next")),
+                               setup_frag=str(form.get("frag") or "")[:8000])
+        return go("/login/setup")
     if not u or not check_password(form.get("password", ""), u["password_hash"]):
         throttle.fail(ip)
         return go(back, request, "Wrong username or password.", error=True)
     throttle.clear(ip)
-    request.session.clear()
-    request.session.update(uid=u["id"], username=u["username"])
+    sign_in(request, u)
     # Keep a "#scan=..." fragment from the iPhone Shortcut across sign-in (fragments never reach the server otherwise).
     frag = str(form.get("frag") or "")
     frag = frag if frag.startswith("#scan=") and len(frag) < 8000 else ""
     return go(safe_next(form.get("next")) + frag)
+
+
+def sign_in(request: Request, u):
+    request.session.clear()
+    request.session.update(uid=u["id"], username=u["username"], pv=u["pw_version"], role=u["role"])
+
+
+def password_problem(new: str, again: str | None = None) -> str | None:
+    if len(new) < 10:
+        return "Use at least 10 characters."
+    if again is not None and new != again:
+        return "The two passwords don't match."
+    return None
+
+
+@app.get("/login/setup", response_class=HTMLResponse)
+def setup_page(request: Request):
+    with get_db() as db:
+        u = db.execute("SELECT * FROM users WHERE id = ?", (request.session.get("setup_uid"),)).fetchone()
+    if not u or has_password(u):
+        return go("/login")
+    return render(request, "setup_password.html", setup_user=u["username"])
+
+
+@app.post("/login/setup")
+async def setup_password(request: Request):
+    form = await request.form()
+    with get_db() as db:
+        u = db.execute("SELECT * FROM users WHERE id = ?", (request.session.get("setup_uid"),)).fetchone()
+        if not u or has_password(u):   # someone else got there first, or it was set meanwhile
+            request.session.clear()
+            return go("/login", request, "That account already has a password. Sign in with it.", error=True)
+        problem = password_problem(form.get("new", ""), form.get("again", ""))
+        if problem:
+            return go("/login/setup", request, problem, error=True)
+        db.execute("UPDATE users SET password_hash = ?, pw_version = pw_version + 1 WHERE id = ?",
+                   (hash_password(form["new"]), u["id"]))
+        u = db.execute("SELECT * FROM users WHERE id = ?", (u["id"],)).fetchone()
+    nxt, frag = request.session.get("setup_next") or "/", request.session.get("setup_frag") or ""
+    sign_in(request, u)
+    frag = frag if frag.startswith("#scan=") else ""
+    request.session["flash"] = {"text": "Password set. You're signed in.", "error": False}
+    return go(safe_next(nxt) + frag)
+
+
+# ---------- your account (everyone) ----------
+
+@app.get("/account", response_class=HTMLResponse)
+def account_page(request: Request):
+    with get_db() as db:
+        u = one(db, "SELECT * FROM users WHERE id = ?", request.session["uid"])
+    return render(request, "account.html", me=u)
+
+
+@app.post("/account/password")
+async def account_password(request: Request):
+    form = await request.form()
+    with get_db() as db:
+        u = one(db, "SELECT * FROM users WHERE id=?", request.session["uid"])
+        if not check_password(form.get("current", ""), u["password_hash"]):
+            return go("/account", request, "Current password is wrong.", error=True)
+        problem = password_problem(form.get("new", ""))
+        if problem:
+            return go("/account", request, problem, error=True)
+        db.execute("UPDATE users SET password_hash=?, pw_version = pw_version + 1 WHERE id=?",
+                   (hash_password(form["new"]), u["id"]))
+        u = db.execute("SELECT * FROM users WHERE id = ?", (u["id"],)).fetchone()
+    sign_in(request, u)   # other devices are signed out; this one stays in
+    return go("/account", request, "Password changed. Other devices will need to sign in again.")
 
 
 @app.post("/logout")
@@ -1092,7 +1181,8 @@ def calendar_feed(token: str = "", only: str = ""):
 @app.get("/settings", response_class=HTMLResponse)
 def settings_page(request: Request):
     with get_db() as db:
-        users = db.execute("SELECT id, username, created_at FROM users ORDER BY username").fetchall()
+        users = db.execute("SELECT id, username, role, created_at, password_hash != '' AS has_pw FROM users "
+                           "ORDER BY role, username").fetchall()
         dupes = db.execute("""SELECT COUNT(*) FROM (SELECT 1 FROM members WHERE kind = 'person'
                               GROUP BY LOWER(first_name), LOWER(COALESCE(last_name, '')) HAVING COUNT(*) > 1)""").fetchone()[0]
         status_counts = dict(db.execute("""SELECT COALESCE(usps_status, 'unchecked'), COUNT(*) FROM addresses
@@ -1136,32 +1226,61 @@ def usps_check_all(request: Request):
               if n else "Every current address has already been checked.")
 
 
-@app.post("/settings/password")
-async def change_password(request: Request):
-    form = await request.form()
-    new = form.get("new", "")
-    with get_db() as db:
-        u = one(db, "SELECT * FROM users WHERE id=?", request.session["uid"])
-        if not check_password(form.get("current", ""), u["password_hash"]):
-            return go("/settings", request, "Current password is wrong.", error=True)
-        if len(new) < 10:
-            return go("/settings", request, "Use at least 10 characters.", error=True)
-        db.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(new), u["id"]))
-    return go("/settings", request, "Password changed.")
+def admin_count(db, excluding: int | None = None) -> int:
+    return db.execute("SELECT COUNT(*) FROM users WHERE role = 'admin' AND id != ?", (excluding or 0,)).fetchone()[0]
 
 
 @app.post("/settings/users")
 async def add_user(request: Request):
     form = await request.form()
     username, pw = (val(form, "username") or "").lower(), form.get("password", "")
-    if not username or len(pw) < 10:
-        return go("/settings", request, "Username and a password of 10+ characters are required.", error=True)
+    role = form.get("role") if form.get("role") in ROLES else "user"
+    if not username:
+        return go("/settings", request, "Enter a username.", error=True)
+    if pw and (problem := password_problem(pw)):
+        return go("/settings", request, problem, error=True)
     with get_db() as db:
         try:
-            db.execute("INSERT INTO users(username, password_hash) VALUES (?,?)", (username, hash_password(pw)))
+            db.execute("INSERT INTO users(username, password_hash, role) VALUES (?,?,?)",
+                       (username, hash_password(pw) if pw else "", role))
         except sqlite3.IntegrityError:
             return go("/settings", request, "That username exists.", error=True)
-    return go("/settings", request, f"User {username} added.")
+    return go("/settings", request, f"Added {username}." + ("" if pw else
+              f" They'll choose a password the first time they sign in as {username}."))
+
+
+@app.post("/settings/users/{uid}/role")
+async def set_role(request: Request, uid: int):
+    role = (await request.form()).get("role")
+    if role not in ROLES:
+        raise HTTPException(400)
+    with get_db() as db:
+        u = one(db, "SELECT * FROM users WHERE id=?", uid)
+        if role != "admin" and u["role"] == "admin" and not admin_count(db, excluding=uid):
+            return go("/settings", request, "There has to be at least one admin.", error=True)
+        if uid == request.session.get("uid") and role != "admin":
+            return go("/settings", request, "Another admin has to change your role.", error=True)
+        db.execute("UPDATE users SET role=? WHERE id=?", (role, uid))
+    return go("/settings", request, f"{u['username']} is now {'an admin' if role == 'admin' else 'a user'}.")
+
+
+@app.post("/settings/users/{uid}/password")
+async def admin_password(request: Request, uid: int):
+    """Set someone's password, or clear it so they choose a new one at their next sign-in. Either way their
+    current sessions end."""
+    form = await request.form()
+    with get_db() as db:
+        u = one(db, "SELECT * FROM users WHERE id=?", uid)
+        if uid == request.session.get("uid"):
+            return go("/account", request, "Change your own password here.", error=True)
+        if form.get("action") == "clear":
+            db.execute("UPDATE users SET password_hash='', pw_version = pw_version + 1 WHERE id=?", (uid,))
+            return go("/settings", request, f"Password cleared. {u['username']} will choose a new one at their next sign-in.")
+        if problem := password_problem(form.get("password", "")):
+            return go("/settings", request, problem, error=True)
+        db.execute("UPDATE users SET password_hash=?, pw_version = pw_version + 1 WHERE id=?",
+                   (hash_password(form["password"]), uid))
+    return go("/settings", request, f"Password set for {u['username']}.")
 
 
 @app.post("/settings/users/{uid}/delete")
@@ -1169,8 +1288,11 @@ def delete_user(request: Request, uid: int):
     if uid == request.session.get("uid"):
         return go("/settings", request, "You can't delete yourself.", error=True)
     with get_db() as db:
+        u = one(db, "SELECT * FROM users WHERE id=?", uid)
+        if u["role"] == "admin" and not admin_count(db, excluding=uid):
+            return go("/settings", request, "There has to be at least one admin.", error=True)
         db.execute("DELETE FROM users WHERE id=?", (uid,))
-    return go("/settings", request, "User removed.")
+    return go("/settings", request, f"Removed {u['username']}.")
 
 
 def snapshot(label: str) -> str:

@@ -6,25 +6,52 @@
 
 <section class="panel">
   <div class="panel-head"><h2>Accounts</h2></div>
+  <p class="small muted" style="margin: 0; padding: 0 var(--s4) var(--s2)">Admins and users can do everything except open Settings, which is for admins.</p>
   <ul class="rows">
   {% for u in users %}
-    <li class="row"><span class="row-main"><span class="row-title">{{ u.username }}</span>{% if u.username == user %}<span class="row-sub">You</span>{% endif %}</span>
-      {% if u.username != user %}<span class="row-end"><form method="post" action="/settings/users/{{ u.id }}/delete" onsubmit="return confirm('Remove {{ u.username }}?')">
-        <button class="btn btn-quiet danger btn-sm">Remove</button></form></span>{% endif %}</li>
+    <li>
+      <details class="disclose account">
+        <summary><span class="row-main"><span class="row-title">{{ u.username }}{% if u.username == user %} <span class="muted">(you)</span>{% endif %}</span>
+          <span class="facts"><span class="badge{{ ' badge-ok' if u.role == 'admin' }}">{{ 'Admin' if u.role == 'admin' else 'User' }}</span>
+          {% if not u.has_pw %}<span class="text-warn">Waiting to choose a password</span>{% endif %}</span></span></summary>
+        <div class="disclose-body form">
+        {% if u.username == user %}
+          <p class="small muted" style="margin:0">Change your own password on <a href="/account">Your account</a>.</p>
+        {% else %}
+          <form method="post" action="/settings/users/{{ u.id }}/role" class="form">
+            <div class="field"><label for="r{{ u.id }}">Role</label>
+              <select id="r{{ u.id }}" name="role" onchange="this.form.submit()">
+                <option value="user" {{ 'selected' if u.role == 'user' }}>User</option>
+                <option value="admin" {{ 'selected' if u.role == 'admin' }}>Admin</option></select></div>
+          </form>
+          <form method="post" action="/settings/users/{{ u.id }}/password" class="form">
+            <div class="field"><label for="p{{ u.id }}">{{ 'Reset password' if u.has_pw else 'Set a password for them' }} <span class="hint">10 characters or more</span></label>
+              <input id="p{{ u.id }}" name="password" type="password" minlength="10" autocomplete="new-password" required></div>
+            <div class="actions"><button class="btn btn-sm">Save password</button></div>
+          </form>
+          {% if u.has_pw %}
+          <form method="post" action="/settings/users/{{ u.id }}/password" onsubmit="return confirm('Clear {{ u.username }}’s password? They’ll choose a new one at their next sign-in.')">
+            <input type="hidden" name="action" value="clear">
+            <button class="btn btn-quiet btn-sm">Clear password so they choose a new one</button></form>
+          {% endif %}
+          <p class="small muted" style="margin:0">Setting or clearing a password signs {{ u.username }} out everywhere.</p>
+          <form method="post" action="/settings/users/{{ u.id }}/delete" onsubmit="return confirm('Remove {{ u.username }}?')">
+            <button class="btn btn-quiet danger btn-sm">{{ ui.icon('trash', 'i-sm') }}Remove {{ u.username }}</button></form>
+        {% endif %}
+        </div>
+      </details>
+    </li>
   {% endfor %}
   </ul>
-  <details class="disclose"><summary>Add an account</summary>
+  <details class="disclose"><summary>{{ ui.icon('plus', 'i-sm') }}Add an account</summary>
     <form method="post" action="/settings/users" class="disclose-body form">
-      <div class="field"><label for="nu">Username</label><input id="nu" name="username" autocapitalize="none" required></div>
-      <div class="field"><label for="np">Password <span class="hint">10 characters or more</span></label><input id="np" name="password" type="password" minlength="10" autocomplete="new-password" required></div>
+      <div class="field-row">
+        <div class="field"><label for="nu">Username</label><input id="nu" name="username" autocapitalize="none" autocomplete="off" required></div>
+        <div class="field"><label for="nr">Role</label><select id="nr" name="role"><option value="user" selected>User</option><option value="admin">Admin</option></select></div>
+      </div>
+      <div class="field"><label for="np">Password <span class="hint">optional, 10 characters or more</span></label><input id="np" name="password" type="password" minlength="10" autocomplete="new-password"></div>
+      <p class="small muted" style="margin:0">Leave the password empty and they'll choose one the first time they sign in: username, empty password. Until then, anyone who knows the username could do that, so tell them soon.</p>
       <div class="actions"><button class="btn btn-primary">Add account</button></div>
-    </form>
-  </details>
-  <details class="disclose"><summary>Change your password</summary>
-    <form method="post" action="/settings/password" class="disclose-body form">
-      <div class="field"><label for="cp">Current password</label><input id="cp" name="current" type="password" autocomplete="current-password" required></div>
-      <div class="field"><label for="pw">New password <span class="hint">10 characters or more</span></label><input id="pw" name="new" type="password" autocomplete="new-password" minlength="10" required></div>
-      <div class="actions"><button class="btn btn-primary">Change password</button></div>
     </form>
   </details>
 </section>
@@ -114,5 +141,8 @@
   </details>
 </section>
 
-<form method="post" action="/logout"><button class="btn">{{ ui.icon('logout', 'i-sm') }}Sign out</button></form>
+<div class="actions">
+  <a class="btn" href="/account">Your account</a>
+  <form method="post" action="/logout"><button class="btn">{{ ui.icon('logout', 'i-sm') }}Sign out</button></form>
+</div>
 {% endblock %}

@@ -19,8 +19,9 @@ def main():
         pw = getpass.getpass("Password: ")
         if len(pw) < 10 or pw != getpass.getpass("Again: "):
             sys.exit("Passwords must match and be at least 10 characters.")
-        db.execute("INSERT INTO users(username, password_hash) VALUES (?, ?) "
-                   "ON CONFLICT(username) DO UPDATE SET password_hash = excluded.password_hash",
+        db.execute("INSERT INTO users(username, password_hash, role) VALUES (?, ?, 'admin') "
+                   "ON CONFLICT(username) DO UPDATE SET password_hash = excluded.password_hash, "
+                   "pw_version = pw_version + 1",
                    (name, hash_password(pw)))
         print(f"Saved {name}")
 

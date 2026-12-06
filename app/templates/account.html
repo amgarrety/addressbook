@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Your account{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Your account</h1><p>Signed in as {{ user }} · {{ 'Admin' if me.role == 'admin' else 'User' }}</p></div></div>
+
+<section class="panel">
+  <div class="panel-head"><h2>Change your password</h2></div>
+  <form method="post" action="/account/password" class="panel-body form">
+    <input type="text" name="username" value="{{ user }}" autocomplete="username" hidden>
+    <div class="field"><label for="cp">Current password</label><input id="cp" name="current" type="password" autocomplete="current-password" required></div>
+    <div class="field"><label for="pw">New password <span class="hint">10 characters or more</span></label><input id="pw" name="new" type="password" autocomplete="new-password" minlength="10" required></div>
+    <p class="small muted" style="margin:0">Your other devices will be signed out.</p>
+    <div class="actions"><button class="btn btn-primary">Change password</button></div>
+  </form>
+</section>
+
+<div class="actions">
+  {% if is_admin %}<a class="btn" href="/settings">{{ ui.icon('settings', 'i-sm') }}Settings</a>{% endif %}
+  <form method="post" action="/logout"><button class="btn">{{ ui.icon('logout', 'i-sm') }}Sign out</button></form>
+</div>
+{% endblock %}
