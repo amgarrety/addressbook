@@ -94,3 +94,22 @@ r = c2.post("/households/new", data={"name": "Carter, Dan & Emily", "mailing_nam
                                      "person_first": ["Dan", "Emily", ""], "person_last": ["Carter", "Carter", ""]})
 assert "Household added with 2 people" in r.text and "Emily" in r.text, r.text[:300]
 print("ADD HOUSEHOLD WITH PEOPLE OK")
+
+# Groups save on tap (autosave request), and pages mark what's still being checked
+with get_db() as db:
+    hid = db.execute("INSERT INTO households(name) VALUES ('Auto, Save')").lastrowid
+    g1 = db.execute("INSERT INTO groups(name) VALUES ('Cards A')").lastrowid
+    g2 = db.execute("INSERT INTO groups(name) VALUES ('Cards B')").lastrowid
+    db.execute("INSERT INTO addresses(household_id, line1, city, state, postal_code, is_current, usps_queued, street_queued) VALUES (?, '1 Oak St', 'York', 'PA', '17401', 1, 0, 1)", (hid,))
+page = c2.get(f"/households/{hid}").text
+assert "data-autosave" in page and 'id="live-address" data-live data-live-pending' in page
+r = c2.post(f"/households/{hid}/groups", data={"groups": [str(g1), str(g2)]}, headers={"X-Autosave": "1"})
+assert r.json() == {"ok": True}
+r = c2.post(f"/households/{hid}/groups", data={"groups": [str(g2)]}, headers={"X-Autosave": "1"})
+with get_db() as db:
+    assert [r[0] for r in db.execute("SELECT group_id FROM group_members WHERE household_id=?", (hid,))] == [g2]
+home = c2.get("/").text
+assert 'id="live-review" data-live data-live-pending' in home and "Checking 1 address." in home
+with get_db() as db: db.execute("UPDATE addresses SET street_queued=0 WHERE household_id=?", (hid,))
+assert "data-live-pending" not in c2.get(f"/households/{hid}").text and "data-live-pending" not in c2.get("/").text
+print("AUTOSAVE AND LIVE OK")

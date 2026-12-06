@@ -103,7 +103,7 @@
   </div>
 </section>
 
-<section class="panel">
+<section class="panel" id="live-verification" data-live {{ 'data-live-pending' if usps_queued }}>
   <div class="panel-head"><h2>{{ ui.icon('check') }}Address verification</h2></div>
   <div class="panel-body form">
   {% if usps_on %}

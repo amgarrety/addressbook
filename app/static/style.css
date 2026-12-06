@@ -341,3 +341,6 @@ input.is-filled { border-color: var(--success); background: color-mix(in srgb, v
 .person-row .field { min-width: 0; }
 .person-row .icon-btn { margin-bottom: 4px; }
 .person-row + .person-row label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* A part of the page that updates itself while something is pending; it lays out like its contents */
+[data-live]:not(.panel) { display: contents; }

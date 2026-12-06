@@ -34,6 +34,8 @@
   {% else %}{{ ui.empty('Nothing in the next 45 days. Birthdays and reminders show up here as they get close.') }}{% endif %}
 </section>
 
+<div id="live-review" data-live {{ 'data-live-pending' if checking }}>
+{% if checking %}<p class="small muted" role="status">{{ ui.icon('history', 'i-sm') }} Checking {{ checking }} address{{ 'es' if checking != 1 }}. This list updates as they finish.</p>{% endif %}
 {% if review %}
 <section class="panel">
   <div class="panel-head"><h2>{{ ui.icon('groups') }}Addresses to review <span class="count">{{ review|length }}</span></h2></div>
@@ -46,6 +48,7 @@
   </ul>
 </section>
 {% endif %}
+</div>
 
 {% if followup %}
 <section class="panel">

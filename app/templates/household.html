@@ -91,7 +91,8 @@
   {% endif %}
 </section>
 
-<section class="panel">
+{% set checking = current|selectattr('usps_queued')|list or current|selectattr('street_queued')|list %}
+<section class="panel" id="live-address" data-live {{ 'data-live-pending' if checking }}>
   <div class="panel-head"><h2>Address</h2>
     {% for a in current %}<a class="btn btn-quiet btn-sm" href="https://maps.apple.com/?q={{ format_address(a)|join(', ')|urlencode }}">{{ ui.icon('pin', 'i-sm') }}Map</a>{% endfor %}
   </div>
@@ -237,9 +238,10 @@
   <div class="panel-head"><h2>Groups</h2></div>
   <div class="panel-body">
   {% if groups %}
-    <form method="post" action="/households/{{ h.id }}/groups" class="form">
+    <form method="post" action="/households/{{ h.id }}/groups" class="form" data-autosave>
       {{ ui.group_chips(groups, 'member') }}
-      <div class="actions"><button class="btn btn-sm">Save groups</button></div>
+      <div class="actions"><button class="btn btn-sm" data-autosave-button>Save groups</button>
+        <span class="hint" data-autosave-status role="status" aria-live="polite"></span></div>
     </form>
   {% else %}<p class="muted small" style="margin:0">No groups yet. <a href="/groups">Create one</a>.</p>{% endif %}
   </div>

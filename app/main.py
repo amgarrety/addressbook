@@ -296,8 +296,11 @@ def dashboard(request: Request):
                  AND (a.usps_suggestion IS NOT NULL OR a.usps_status IN ('N', 'S', 'D', 'none')
                       OR a.street_suggestion IS NOT NULL OR a.street_status = 'unknown')
                ORDER BY h.name COLLATE NOCASE""").fetchall()
+        checking = db.execute("SELECT COUNT(*) FROM addresses a JOIN households h ON h.id = a.household_id "
+                              "WHERE h.archived = 0 AND a.is_current = 1 AND (a.usps_queued = 1 OR a.street_queued = 1)"
+                              ).fetchone()[0]
     return render(request, "dashboard.html", events=events, counts=counts, no_address=no_address, review=review,
-                  followup=followup)
+                  followup=followup, checking=checking)
 
 
 @app.get("/households", response_class=HTMLResponse)
@@ -492,6 +495,8 @@ async def household_groups(request: Request, hid: int):
         db.execute("DELETE FROM group_members WHERE household_id=?", (hid,))
         for gid in form.getlist("groups"):
             db.execute("INSERT OR IGNORE INTO group_members VALUES (?, ?)", (int(gid), hid))
+    if request.headers.get("x-autosave"):
+        return JSONResponse({"ok": True})
     return go(f"/households/{hid}", request, "Groups updated.")
 
 
