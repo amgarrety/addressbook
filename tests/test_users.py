@@ -77,3 +77,11 @@ with get_db() as db:
 r = admin.post(f"/settings/users/{kid}/role", data={"role": "user"}); assert "is now a user" in r.text
 r = admin.post(f"/settings/users/{aid}/delete"); assert "delete yourself" in r.text
 print("USERS TESTS PASS")
+
+# Version shown to everyone signed in, and at /healthz
+assert "Development version" in admin.get("/account").text and "app-version" in admin.get("/").text
+assert c.get("/healthz").json()["version"] == "dev" if (c := TestClient(main.app)) else True
+from app import version
+version.BUILD, version.COMMIT, version.BUILT = "61", "f7b5766", "2026-12-06T18:02:11-05:00"
+assert version.detail() == "Version 61 · built Dec 6, 2026 · commit f7b5766", version.detail()
+print("VERSION OK")

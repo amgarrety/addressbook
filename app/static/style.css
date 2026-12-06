@@ -332,3 +332,6 @@ input.is-filled { border-color: var(--success); background: color-mix(in srgb, v
 .panel.followup strong { color: var(--warn); }
 .followup-mark { margin-bottom: var(--s4); }
 .followup-mark > summary { color: var(--ink-2); font-size: var(--t-sm); }
+
+/* Which build is running, at the foot of the sidebar */
+.app-version { font-size: var(--t-xs, 0.75rem); color: var(--ink-3, var(--ink-2)); padding: var(--s2) var(--s3) 0; }

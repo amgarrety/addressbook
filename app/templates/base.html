@@ -10,7 +10,7 @@
 <link rel="manifest" href="/static/manifest.json">
 <link rel="apple-touch-icon" href="/static/icon.svg">
 <link rel="preload" href="/static/fonts/public-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/style.css?v=14">
+<link rel="stylesheet" href="/static/style.css?v=15">
 <title>{% block title %}People{% endblock %} – People</title>
 </head>
 <body class="{{ 'app' if user }}">
@@ -33,6 +33,7 @@
   <span class="spacer sidebar-only"></span>
   <a class="sidebar-only" href="/account" {% if section == 'account' %}aria-current="page"{% endif %}>{{ ui.icon('user') }}Your account</a>
   {% if is_admin %}<a class="sidebar-only" href="/settings" {% if section == 'settings' %}aria-current="page"{% endif %}>{{ ui.icon('settings') }}Settings</a>{% endif %}
+  {% if user %}<span class="sidebar-only app-version" title="{{ app_version_detail }}">{{ app_version }}</span>{% endif %}
 </nav>
 {% endif %}
 <main>

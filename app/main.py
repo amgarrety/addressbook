@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import addrcheck, addrparse, check, google_addr, importer, logic, notify, ocr, streets, usps
+from . import addrcheck, addrparse, check, google_addr, importer, logic, notify, ocr, streets, usps, version
 from .auth import ROLES, check_password, ensure_initial_user, get_secret, has_password, hash_password, throttle
 from .db import DB_PATH, get_db, init_db, meta_get, meta_set
 from .ics import FEEDS, build_calendar
@@ -109,6 +109,7 @@ def render(request, name, **ctx):
     ctx["flash"] = request.session.pop("flash", None)
     ctx["user"] = request.session.get("username")
     ctx["is_admin"] = getattr(request.state, "role", None) == "admin"
+    ctx["app_version"], ctx["app_version_detail"] = version.label(), version.detail()
     return templates.TemplateResponse(request, name, ctx)
 
 
@@ -154,7 +155,7 @@ def favicon():
 
 @app.get("/healthz")
 def healthz():
-    return {"ok": True}
+    return {"ok": True, "version": version.BUILD or "dev", "commit": version.COMMIT, "built": version.BUILT}
 
 
 def safe_next(nxt: str | None) -> str:

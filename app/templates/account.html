@@ -15,6 +15,8 @@
   </form>
 </section>
 
+<p class="small muted">{{ app_version_detail }}</p>
+
 <div class="actions">
   {% if is_admin %}<a class="btn" href="/settings">{{ ui.icon('settings', 'i-sm') }}Settings</a>{% endif %}
   <form method="post" action="/logout"><button class="btn">{{ ui.icon('logout', 'i-sm') }}Sign out</button></form>

@@ -7,6 +7,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr t
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
+# Shown in the app (Settings, Your account, sidebar) and at /healthz. Set by the GitHub build.
+ARG APP_BUILD="" APP_COMMIT="" APP_BUILT=""
+ENV APP_BUILD=$APP_BUILD APP_COMMIT=$APP_COMMIT APP_BUILT=$APP_BUILT
 VOLUME /data
 EXPOSE 8000
 HEALTHCHECK --interval=60s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"
