@@ -136,3 +136,16 @@ r = c.post(f"/members/{dup}/delete", data={"next": "/duplicates", "delete_empty"
 assert "now-empty household" in r.text and "No duplicates found" in r.text
 with get_db() as db: assert not db.execute("SELECT 1 FROM households WHERE id=?", (h2,)).fetchone()
 print("DUPLICATES PAGE PASS")
+
+# Delete all contacts: households and their contents go, accounts/groups/reminders stay, backup saved
+c.post("/reminders/new", data={"title": "Mail cards", "date": "2026-12-10", "repeat": "1"})
+r = c.post("/settings/clear-contacts")
+assert "Deleted" in r.text and "backups/people-before-clear-" in r.text
+with get_db() as db:
+    for t in ("households", "members", "addresses", "important_dates", "group_members", "card_log"):
+        assert db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] == 0, t
+    assert db.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 1
+    assert db.execute("SELECT COUNT(*) FROM groups").fetchone()[0] == 1
+    assert db.execute("SELECT COUNT(*) FROM reminders").fetchone()[0] == 1
+assert any(f.startswith("people-before-clear-") for f in os.listdir(os.path.join(D, "backups")))
+print("CLEAR CONTACTS PASS")

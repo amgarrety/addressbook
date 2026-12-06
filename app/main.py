@@ -1025,6 +1025,32 @@ def delete_user(request: Request, uid: int):
     return go("/settings", request, "User removed.")
 
 
+def snapshot(label: str) -> str:
+    """Consistent copy of the database in /data/backups, returned as its file name."""
+    folder = os.path.join(os.path.dirname(DB_PATH), "backups")
+    os.makedirs(folder, exist_ok=True)
+    name = f"people-{label}-{date.today().isoformat()}-{os.urandom(2).hex()}.db"
+    src, dst = sqlite3.connect(DB_PATH), sqlite3.connect(os.path.join(folder, name))
+    with dst:
+        src.backup(dst)
+    src.close()
+    dst.close()
+    return name
+
+
+@app.post("/settings/clear-contacts")
+def clear_contacts(request: Request):
+    """For testing imports: remove all contacts, keep accounts, groups, reminders and street lists."""
+    backup = snapshot("before-clear")
+    with get_db() as db:
+        n = db.execute("SELECT COUNT(*) FROM households").fetchone()[0]
+        db.execute("DELETE FROM households")          # members, addresses, dates, group links, card log cascade
+        db.execute("DELETE FROM import_batches")
+        meta_set(db, "last_import", "")
+    return go("/settings", request, f"Deleted {n} households and everyone in them. "
+                                    f"A backup was saved as backups/{backup} in the app's data folder.")
+
+
 @app.get("/settings/backup")
 def backup():
     """Consistent snapshot of the SQLite database via the online backup API."""

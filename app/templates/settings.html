@@ -93,5 +93,15 @@
   </div>
 </section>
 
+<section class="panel">
+  <details class="disclose"><summary>Delete all contacts</summary>
+    <div class="disclose-body">
+      <p class="small muted">Removes every household, person, pet, address and date. Accounts, groups, reminders and street lists stay. A backup of the database is saved first.</p>
+      <form method="post" action="/settings/clear-contacts" onsubmit="return confirm('Delete ALL households and everyone in them? A backup is saved first.')">
+        <button class="btn btn-danger">{{ ui.icon('trash', 'i-sm') }}Delete all contacts</button></form>
+    </div>
+  </details>
+</section>
+
 <form method="post" action="/logout"><button class="btn">{{ ui.icon('logout', 'i-sm') }}Sign out</button></form>
 {% endblock %}
