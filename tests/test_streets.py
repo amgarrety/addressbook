@@ -116,3 +116,12 @@ print(f"{len(CASES)} street cases pass")
 # A ZIP in two counties fetches both; the year lookup is cached
 assert count("tl_2026_42133_addrfeat.zip") == 1 and count("/geo/tiger/") == 1, hits
 print("multi-county ZIP and cached year OK")
+
+# A county the ZIP table names but Census no longer publishes (Connecticut) is remembered, not retried
+ZIP_INDEX2 = ZIP_INDEX + "\n7|06375|ZCTA5 06375|1|0|G6350|B5|S|3|09011|New London County"
+with get_db() as db: db.execute("DELETE FROM meta WHERE key='zip_index_loaded'")
+ZIP_INDEX = ZIP_INDEX2
+assert streets.correct("5 Main St", "06375")["status"] == "no-data"
+n = count("tl_2026_09011_addrfeat.zip")
+assert streets.correct("5 Main St", "06375")["status"] == "no-data" and count("tl_2026_09011_addrfeat.zip") == n == 1
+print("missing county remembered OK")

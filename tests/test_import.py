@@ -149,3 +149,41 @@ with get_db() as db:
     assert db.execute("SELECT COUNT(*) FROM reminders").fetchone()[0] == 1
 assert any(f.startswith("people-before-clear-") for f in os.listdir(os.path.join(D, "backups")))
 print("CLEAR CONTACTS PASS")
+
+# --- Partners whose cards list different first addresses (the Gabe and Olivia Adams case) ---
+raw = read("mac_partners.vcf").decode()
+cards = importer.parse_file("p.vcf", raw.encode())
+gabe = next(p for p in cards if p["first"] == "Gabe")
+assert [a["label"] for a in gabe["addresses"]] == ["Home", "Home", "Other"], gabe["addresses"]   # "x-" is not a real label
+with get_db() as db:
+    names = [h["name"] for h in importer.propose(db, cards)]
+assert "Adams, Gabe" in names and "Adams, Olivia" in names, names            # no link: kept apart...
+with get_db() as db:
+    prop = importer.propose(db, cards)
+gi = next(i for i, h in enumerate(prop) if h["name"] == "Adams, Gabe")
+oi = next(i for i, h in enumerate(prop) if h["name"] == "Adams, Olivia")
+assert oi in prop[gi]["combine"] and gi in prop[oi]["combine"]               # ...but offered to combine
+# Combining on the selection screen: Olivia joins Gabe at Voelkel
+r = c.post("/import", files={"file": ("p.vcf", raw.encode(), "text/vcard")}); tok = r.url.path.rsplit("/", 1)[-1]
+assert "Combine with Adams, Olivia (shared address)" in r.text
+with get_db() as db: b = importer.load_batch(db, tok)
+gi = next(i for i, h in enumerate(b) if h["name"] == "Adams, Gabe"); oi = next(i for i, h in enumerate(b) if h["name"] == "Adams, Olivia")
+r = c.post(f"/import/{tok}", data={"p": [f"{gi}-0", f"{oi}-0"], f"combine-{oi}": str(gi), f"addr-{gi}": "0"})
+assert "Imported 2 people, 1 new household" in r.text, re.findall(r'role="status">.*?</div>', r.text)
+with get_db() as db:
+    h = db.execute("SELECT * FROM households WHERE name='Adams, Gabe & Olivia'").fetchone()
+    assert h and h["mailing_name"] == "The Adams Family"
+    assert db.execute("SELECT line1 FROM addresses WHERE household_id=?", (h["id"],)).fetchone()[0] == "2829 Voelkel Ave"
+c.post("/import-undo")
+# With a spouse link on the card, they're grouped automatically at the address both list (Voelkel),
+# while Mark (Hepplewhite, also on Gabe's card but not linked) stays separate
+linked = raw.replace("BDAY:1991-07-21", "BDAY:1991-07-21\nitem3.X-ABRELATEDNAMES;type=pref:Olivia Adams\nitem3.X-ABLabel:_$!<Spouse>!$_")
+with get_db() as db:
+    prop = importer.propose(db, importer.parse_file("p.vcf", linked.encode()))
+by = {h["name"]: h for h in prop}
+print("with spouse link:", list(by))
+assert "Adams, Gabe & Olivia" in by and by["Adams, Gabe & Olivia"].get("partnered")
+assert by["Adams, Gabe & Olivia"]["address"]["line1"] == "2829 Voelkel Ave"
+assert by["Adams, Gabe & Olivia"]["address_options"][0]["line1"] == "2829 Voelkel Ave"
+assert "Adams, Mark" in by
+print("PARTNER GROUPING PASS")

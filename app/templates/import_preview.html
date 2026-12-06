@@ -37,6 +37,14 @@
               {% else %}<span class="text-warn">{{ ui.icon('alert') }}No address</span>{% endif %}
             </span>
             {% endif %}
+            {% if h.partnered %}<span class="hint">Grouped because their cards list each other as spouse or partner.</span>{% endif %}
+            {% if h.combine %}
+            <label class="sr-only" for="combine-{{ hi }}">Combine {{ h.name }} with another household</label>
+            <select id="combine-{{ hi }}" name="combine-{{ hi }}" class="addr-pick">
+              <option value="">Keep as its own household</option>
+              {% for j in h.combine %}<option value="{{ j }}">Combine with {{ batch[j].name }} (shared address)</option>{% endfor %}
+            </select>
+            {% endif %}
             {% if h.existing_id %}
             <label class="check small"><input type="checkbox" name="merge-{{ hi }}" value="1" checked> Add to existing household “{{ h.existing_name }}” (same address)</label>
             <input type="hidden" name="merge-{{ hi }}" value="0">

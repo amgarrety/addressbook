@@ -152,6 +152,11 @@ class CensusError(RuntimeError):
     pass
 
 
+class MissingCounty(CensusError):
+    """The county file doesn't exist, e.g. Connecticut, whose counties were replaced by planning
+    regions after the 2020 ZIP-to-county table was made."""
+
+
 def read_dbf(data: bytes, fields: tuple[str, ...]):
     """Minimal dBase III reader: yields dicts with just the requested character fields."""
     n_records, header_len, record_len = struct.unpack("<IHH", data[4:12])
@@ -211,6 +216,8 @@ def fetch_zip(client: httpx.Client, url: str) -> bytes:
     r = client.get(url)
     if r.status_code == 200 and r.content[:4] == b"PK\x03\x04":
         return r.content
+    if r.status_code == 404:
+        raise MissingCounty(f"{url.rsplit('/', 1)[-1]}: not published")
     raise CensusError(f"{url.rsplit('/', 1)[-1]}: {_describe(r)}")
 
 
@@ -290,7 +297,12 @@ def ensure_zip(zip5: str, client: httpx.Client | None = None) -> str:
                 if county in done:
                     continue
                 rows: dict[tuple[str, str], list] = {}
-                data = fetch_zip(client, f"{TIGER_ROOT}TIGER{year}/ADDRFEAT/tl_{year}_{county}_addrfeat.zip")
+                try:
+                    data = fetch_zip(client, f"{TIGER_ROOT}TIGER{year}/ADDRFEAT/tl_{year}_{county}_addrfeat.zip")
+                except MissingCounty as e:
+                    log.info("No street list for county %s (%s); not asking again", county, e)
+                    _store_county(county, year, {})
+                    continue
                 for z5, name, lo, hi in rows_from_addrfeat(data):
                     key = (z5, normalize(name))
                     cur = rows.get(key)

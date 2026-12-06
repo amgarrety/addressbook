@@ -84,7 +84,7 @@ def parse_vcf(text: str) -> list[dict]:
         name = name.upper()
         params = [p.upper() for p in parts[1:]]
         if name == "BEGIN" and value.strip().upper() == "VCARD":
-            cur, labels = {"emails": [], "phones": [], "addresses": [], "dates": []}, {}
+            cur, labels = {"emails": [], "phones": [], "addresses": [], "dates": [], "related": []}, {}
             continue
         if cur is None:
             continue
@@ -92,6 +92,9 @@ def parse_vcf(text: str) -> list[dict]:
             for d in cur["dates"]:
                 if d.get("group") and labels.get(d["group"]):
                     d["label"] = labels[d["group"]]
+            for r in cur["related"]:
+                if r.get("group") and labels.get(r["group"]):
+                    r["label"] = labels[r["group"]]
             for a in cur["addresses"]:
                 label = labels.get(a.get("group") or "", "")
                 if label:
@@ -145,6 +148,13 @@ def parse_vcf(text: str) -> list[dict]:
             d = _date(value)
             if d:
                 cur["dates"].append({"group": group, "label": "", "date": d})
+        elif name == "X-ABRELATEDNAMES":
+            rel = next((p.split("=", 1)[1] for p in params if p.startswith("TYPE=") and p[5:] not in ("PREF",)), "")
+            cur["related"].append({"name": _unescape(value).strip(), "label": rel.lower(), "group": group})
+        elif name == "RELATED":
+            rel = next((p.split("=", 1)[1] for p in params if p.startswith("TYPE=")), "")
+            if not value.lower().startswith(("urn:", "http", "mailto:")):
+                cur["related"].append({"name": _unescape(value).strip(), "label": rel.lower(), "group": group})
         elif name == "X-ABLABEL" and group:
             labels[group] = re.sub(r"^_\$!<|>!\$_$", "", value).strip()
     return [_finish(c) for c in contacts]
@@ -273,6 +283,8 @@ def _finish(c: dict) -> dict:
         "address": addr,
         "addresses": addresses,
         "emails": [e[0] for e in emails], "phones": [p[0] for p in phones],
+        "partners": [r["name"] for r in c.get("related") or []
+                     if re.search(r"spouse|partner|husband|wife", r.get("label") or "", re.I) and r["name"]],
     }
 
 
@@ -289,7 +301,12 @@ def _clean_address(a: dict) -> dict | None:
     kind = a.get("kind") or ""
     out["kind"] = kind
     out["pref"] = bool(a.get("pref"))
-    out["label"] = a.get("label") or {"home": "Home", "work": "Work", "other": "Other"}.get(kind, "Address")
+    label = (a.get("label") or "").strip()
+    if label and (label.lower().startswith("x-") or sum(ch.isalpha() for ch in label) < 3):
+        label = ""                              # an export's placeholder, not a real label
+        if kind == "":
+            kind = out["kind"] = "other"
+    out["label"] = label or {"home": "Home", "work": "Work", "other": "Other"}.get(kind, "Address")
     return out
 
 
@@ -351,6 +368,7 @@ def merge_duplicates(contacts: list[dict]) -> list[dict]:
             m[f] = m[f] or c[f]
         m["bday"] = m["bday"] or c["bday"]
         m["anniversary"] = m["anniversary"] or c["anniversary"]
+        m["partners"] = m.get("partners", []) + [n for n in c.get("partners", []) if n not in m.get("partners", [])]
         m["emails"] = m["emails"] + [e for e in c["emails"] if e not in m["emails"]]
         m["phones"] = m["phones"] + [p for p in c["phones"] if p not in m["phones"]]
         for a in c["addresses"]:
@@ -365,6 +383,12 @@ def merge_duplicates(contacts: list[dict]) -> list[dict]:
 def display_name(p: dict) -> str:
     name = " ".join(x for x in (p["first"], p["last"]) if x)
     return name or p["org"] or "(no name)"
+
+
+def family_name(people: list[dict]) -> str:
+    lasts = [p["last"] for p in people if p["last"]]
+    common = max(set(lasts), key=lasts.count) if lasts else ""
+    return f"The {common} Family" if common and len(people) > 1 and lasts.count(common) > 1 else ""
 
 
 def propose_name(people: list[dict]) -> str:
@@ -396,6 +420,41 @@ def propose(db, contacts: list[dict]) -> list[dict]:
             groups.append(target)
         target["people"].append(p)
 
+    # Partners linked on their cards (spouse, husband, wife, partner) share a household even when
+    # each card lists a different address first. Use an address both cards list, ranked by how
+    # high each card puts it; if only one of them has an address, use that one.
+    def full(p):
+        return " ".join(x for x in (p["first"], p["last"]) if x).lower()
+    def group_of(p):
+        return next(g for g in groups if any(x is p for x in g["people"]))
+    def rank(p, a):
+        return next((i for i, x in enumerate(p.get("addresses") or []) if same_address(x, a)), None)
+    by_name = {full(p): p for p in contacts if p["first"]}
+    for p in contacts:
+        for name in p.get("partners") or []:
+            q = by_name.get(name.strip().lower())
+            if q is None:  # "Olivia" alone on Gabe Adams's card
+                q = by_name.get(f"{name.strip()} {p['last']}".lower())
+            if q is None or q is p:
+                continue
+            gp, gq = group_of(p), group_of(q)
+            if gp is gq:
+                continue
+            shared = [a for a in p.get("addresses") or [] if rank(q, a) is not None]
+            if shared:
+                address = min(shared, key=lambda a: rank(p, a) + rank(q, a))
+            elif not q.get("addresses"):
+                address = gp["address"]
+            elif not p.get("addresses"):
+                address = gq["address"]
+            else:
+                continue  # partners at different addresses: leave to the person importing
+            keep, drop = (gp, gq) if len(gp["people"]) >= len(gq["people"]) else (gq, gp)
+            keep["people"] += drop["people"]
+            keep["address"] = address
+            keep["partnered"] = True
+            groups.remove(drop)
+
     out = []
     for g in groups:
         people = g["people"]
@@ -411,9 +470,14 @@ def propose(db, contacts: list[dict]) -> list[dict]:
             for a in p.get("addresses") or []:
                 if not any(same_address(a, o) for o in options):
                     options.append(dict(a, who=p["first"] or p["org"]))
+        if g["address"]:  # the household's chosen address is offered first
+            options.sort(key=lambda o: not same_address(o, g["address"]))
         g["address_options"] = options
         out.append(g)
     out.sort(key=lambda h: h["name"].lower())
+    for i, g in enumerate(out):
+        g["combine"] = [j for j, h in enumerate(out) if j != i and any(
+            same_address(a, b) for a in g["address_options"] for b in h["address_options"])]
     return out
 
 

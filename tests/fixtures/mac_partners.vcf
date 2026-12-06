@@ -1,0 +1,30 @@
+BEGIN:VCARD
+VERSION:3.0
+N:Adams;Gabe;;;
+FN:Gabe Adams
+item1.ADR;type=HOME;type=pref:;;2829 Voelkel Ave;Pittsburgh;PA;15216;
+item2.ADR;type=HOME:;;2426 Hepplewhite Dr;York;PA;17404;
+BDAY:1991-07-21
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Adams;Gabe;;;
+FN:Gabe Adams
+EMAIL;type=INTERNET:gabe@example.com
+item1.ADR:;;260 Whitehaven Drive;Richland;PA;17087;
+item1.X-ABLabel:x-
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Adams;Olivia;;;
+FN:Olivia Adams
+item1.ADR;type=HOME;type=pref:;;260 Whitehaven Drive;Richland;PA;17087;
+item2.ADR;type=HOME:;;2829 Voelkel Ave;Pittsburgh;PA;15216;
+BDAY:1992-09-14
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Adams;Mark;;;
+FN:Mark Adams
+item1.ADR;type=HOME;type=pref:;;2426 Hepplewhite Dr;York;PA;17404;
+END:VCARD

@@ -669,8 +669,21 @@ async def import_commit(request: Request, token: str):
         if batch is None:
             return go("/import", request, "That import has expired. Upload the file again.", error=True)
         n_people = n_new = n_merged = 0
+        # "Combine with": people ticked in one proposed household join another one
+        into = {}
+        for hi in range(len(batch)):
+            t = form.get(f"combine-{hi}", "")
+            if t.isdigit() and int(t) < len(batch) and int(t) != hi:
+                into[hi] = int(t)
+        into = {a: b for a, b in into.items() if b not in into}  # ignore chains and loops
+        extra: dict[int, list] = {}
+        for hi, t in into.items():
+            extra.setdefault(t, []).extend(
+                p for j, p in enumerate(batch[hi]["people"]) if f"{hi}-{j}" in selected)
         for hi, h in enumerate(batch):
-            chosen = [p for j, p in enumerate(h["people"]) if f"{hi}-{j}" in selected]
+            if hi in into:
+                continue
+            chosen = [p for j, p in enumerate(h["people"]) if f"{hi}-{j}" in selected] + extra.get(hi, [])
             if not chosen:
                 continue
             hid = None
@@ -680,9 +693,9 @@ async def import_commit(request: Request, token: str):
             if hid:
                 n_merged += 1
             else:
-                name = h["name"] if len(chosen) == len(h["people"]) else importer.propose_name(chosen)
+                name = importer.propose_name(chosen)
                 hid = db.execute("INSERT INTO households(name, mailing_name, import_id) VALUES (?, ?, ?)",
-                                 (name, (h["mailing_name"] or None) if len(chosen) > 1 else None, token)).lastrowid
+                                 (name, importer.family_name(chosen) or None, token)).lastrowid
                 n_new += 1
                 options = h.get("address_options") or []
                 pick = form.get(f"addr-{hi}", "0")
