@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import addrcheck, addrparse, check, google_addr, importer, logic, notify, ocr, streets, usps, version
+from . import addrcheck, addrparse, check, envelope, google_addr, importer, logic, notify, ocr, streets, usps, version
 from .auth import ROLES, check_password, ensure_initial_user, get_secret, has_password, hash_password, throttle
 from .db import DB_PATH, get_db, init_db, meta_get, meta_set
 from .ics import FEEDS, build_calendar
@@ -130,8 +130,17 @@ def client_ip(request):
     return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "?")
 
 
+def group_style(db, group_id) -> sqlite3.Row:
+    """The envelope style a group uses: its own choice, or the first style."""
+    g = db.execute("SELECT envelope_style_id FROM groups WHERE id=?", (group_id,)).fetchone()
+    s = g and g["envelope_style_id"] and db.execute("SELECT * FROM envelope_styles WHERE id=?",
+                                                    (g["envelope_style_id"],)).fetchone()
+    return s or db.execute("SELECT * FROM envelope_styles ORDER BY sort_order, id LIMIT 1").fetchone()
+
+
 def group_rows(db, group_id, include_archived=False):
-    """Households in a group with their current address and active members."""
+    """Households in a group with their current address, active members and envelope name."""
+    style = group_style(db, group_id)
     hs = db.execute(
         f"""SELECT h.* FROM households h JOIN group_members g ON g.household_id = h.id
             WHERE g.group_id = ? {'' if include_archived else 'AND h.archived = 0'}
@@ -142,7 +151,8 @@ def group_rows(db, group_id, include_archived=False):
                           (h["id"],)).fetchone()
         members = db.execute("SELECT * FROM members WHERE household_id = ? AND archived = 0 "
                              "ORDER BY kind, sort_order, id", (h["id"],)).fetchall()
-        rows.append({"h": h, "addr": addr, "members": members})
+        rows.append({"h": h, "addr": addr, "members": members,
+                     "envelope": envelope.render(style["template"], h, members) if style else logic.mailing_name(h)})
     return rows
 
 
@@ -388,11 +398,17 @@ def household_detail(request: Request, hid: int):
         cards = db.execute("""SELECT c.*, g.name AS group_name FROM card_log c JOIN groups g ON g.id=c.group_id
                               WHERE c.household_id=? AND (c.sent=1 OR c.received=1)
                               ORDER BY c.year DESC, g.name""", (hid,)).fetchall()
+        active = [m for m in members if not m["archived"]]
+        envelopes = []
+        for g in groups:
+            if g["member"]:
+                st = group_style(db, g["id"])
+                envelopes.append((g["name"], envelope.render(st["template"], h, active) if st else logic.mailing_name(h)))
     suggestions = {a["id"]: json.loads(a["usps_suggestion"]) for a in addresses if a["usps_suggestion"]}
     street_options = {a["id"]: json.loads(a["street_suggestion"]) for a in addresses if a["street_suggestion"]}
     return render(request, "household.html", h=h, members=members, addresses=addresses,
                   dates=dates, groups=groups, cards=cards, others=others, suggestions=suggestions, street_options=street_options,
-                  usps_on=usps.configured(), dpv=usps.DPV_MEANING)
+                  usps_on=usps.configured(), dpv=usps.DPV_MEANING, envelopes=envelopes)
 
 
 @app.post("/households/{hid}/edit")
@@ -515,6 +531,7 @@ def member_values(form):
         if n and n.lower() not in (x.lower() for x in names):
             names.append(n)
     v["other_names"] = "\n".join(names) or None
+    v["age_group"] = form.get("age_group") if v["kind"] == "person" and form.get("age_group") in ("adult", "child") else None
     v["birth_month"], v["birth_day"], v["birth_year"] = num(form, "birth_month"), num(form, "birth_day"), num(form, "birth_year")
     if not (v["birth_month"] and v["birth_day"]):
         v["birth_month"] = v["birth_day"] = v["birth_year"] = None
@@ -1004,6 +1021,78 @@ async def group_new(request: Request):
     return go(f"/groups/{gid}", request, "Group created.")
 
 
+# ---------- envelope styles ----------
+
+def style_samples(db, limit=4):
+    """A few households to preview styles on: ones with people and pets first."""
+    hs = db.execute("""SELECT h.* FROM households h WHERE h.archived = 0 ORDER BY
+                       (SELECT COUNT(DISTINCT kind) FROM members m WHERE m.household_id = h.id AND m.archived = 0) DESC,
+                       (SELECT COUNT(*) FROM members m WHERE m.household_id = h.id AND m.archived = 0) DESC,
+                       h.name COLLATE NOCASE LIMIT ?""", (limit,)).fetchall()
+    return [(h, db.execute("SELECT * FROM members WHERE household_id=? AND archived=0 ORDER BY kind, sort_order, id",
+                           (h["id"],)).fetchall()) for h in hs]
+
+
+@app.get("/envelopes", response_class=HTMLResponse)
+def envelopes_page(request: Request, edit: int | None = None):
+    with get_db() as db:
+        styles = db.execute("""SELECT s.*, (SELECT GROUP_CONCAT(name, ', ') FROM groups g WHERE g.envelope_style_id = s.id) AS used_by
+                               FROM envelope_styles s ORDER BY sort_order, id""").fetchall()
+        samples = style_samples(db)
+    previews = {s["id"]: [envelope.render(s["template"], h, ms) for h, ms in samples] for s in styles}
+    return render(request, "envelopes.html", section="groups", styles=styles, previews=previews, edit=edit,
+                  tokens=envelope.TOKENS, sample_names=[h["name"] for h, _ in samples])
+
+
+@app.post("/api/envelope-preview")
+async def envelope_preview(request: Request):
+    template = str((await request.form()).get("template", ""))[:500]
+    with get_db() as db:
+        samples = style_samples(db)
+    return JSONResponse({"previews": [{"household": h["name"], "envelope": envelope.render(template, h, ms)}
+                                      for h, ms in samples],
+                         "problems": envelope.problems(template)})
+
+
+@app.post("/envelopes/save")
+async def envelope_save(request: Request):
+    form = await request.form()
+    name, template, sid = val(form, "name"), (form.get("template") or "").strip(), num(form, "id")
+    if not name or not template:
+        return go("/envelopes", request, "A style needs a name and a format.", error=True)
+    if problem := envelope.problems(template):
+        return go(f"/envelopes?edit={sid}" if sid else "/envelopes", request, " ".join(problem), error=True)
+    with get_db() as db:
+        if sid:
+            db.execute("UPDATE envelope_styles SET name=?, template=? WHERE id=?", (name, template, sid))
+        else:
+            db.execute("INSERT INTO envelope_styles(name, template, sort_order) VALUES (?, ?, "
+                       "(SELECT COALESCE(MAX(sort_order), 0) + 1 FROM envelope_styles))", (name, template))
+    return go("/envelopes", request, f"Saved “{name}”.")
+
+
+@app.post("/envelopes/{sid}/delete")
+def envelope_delete(request: Request, sid: int):
+    with get_db() as db:
+        s = one(db, "SELECT * FROM envelope_styles WHERE id=?", sid)
+        if db.execute("SELECT COUNT(*) FROM envelope_styles").fetchone()[0] <= 1:
+            return go("/envelopes", request, "Keep at least one style.", error=True)
+        db.execute("UPDATE groups SET envelope_style_id = NULL WHERE envelope_style_id = ?", (sid,))
+        db.execute("DELETE FROM envelope_styles WHERE id=?", (sid,))
+    return go("/envelopes", request, f"Deleted “{s['name']}”. Groups that used it now use the first style.")
+
+
+@app.post("/groups/{gid}/style")
+async def group_style_set(request: Request, gid: int):
+    sid = num(await request.form(), "style")
+    with get_db() as db:
+        one(db, "SELECT id FROM groups WHERE id=?", gid)
+        db.execute("UPDATE groups SET envelope_style_id=? WHERE id=?", (sid, gid))
+    if request.headers.get("x-autosave"):
+        return JSONResponse({"ok": True})
+    return go(f"/groups/{gid}", request, "Envelope style changed.")
+
+
 @app.get("/groups/{gid}", response_class=HTMLResponse)
 def group_detail(request: Request, gid: int, year: int | None = None):
     year = year or date.today().year
@@ -1017,10 +1106,12 @@ def group_detail(request: Request, gid: int, year: int | None = None):
         non_members = db.execute("""SELECT * FROM households WHERE archived=0 AND id NOT IN
                                     (SELECT household_id FROM group_members WHERE group_id=?)
                                     ORDER BY name COLLATE NOCASE""", (gid,)).fetchall()
+        styles = db.execute("SELECT * FROM envelope_styles ORDER BY sort_order, id").fetchall()
+        style = group_style(db, gid)
     sent = sum(1 for r in log.values() if r["sent"])
     received = sum(1 for r in log.values() if r["received"])
     return render(request, "group.html", g=g, rows=rows, log=log, prev=prev, year=year,
-                  non_members=non_members, sent=sent, received=received)
+                  non_members=non_members, sent=sent, received=received, styles=styles, style=style)
 
 
 @app.post("/groups/{gid}/edit")
@@ -1119,7 +1210,7 @@ def group_csv(gid: int):
                 "ZIP", "Country", "Emails", "Phones", "May be out of date"])
     for r in rows:
         a, ms = r["addr"], r["members"]
-        w.writerow([logic.mailing_name(r["h"]), r["h"]["name"],
+        w.writerow([r["envelope"], r["h"]["name"],
                     ", ".join(logic.short_name(m) for m in ms if m["kind"] == "person"),
                     ", ".join(m["first_name"] for m in ms if m["kind"] == "pet"),
                     *(a[k] if a else "" for k in ("line1", "line2", "city", "state", "postal_code", "country")),

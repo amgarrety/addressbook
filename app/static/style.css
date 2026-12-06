@@ -344,3 +344,11 @@ input.is-filled { border-color: var(--success); background: color-mix(in srgb, v
 
 /* A part of the page that updates itself while something is pending; it lays out like its contents */
 [data-live]:not(.panel) { display: contents; }
+
+/* Envelope styles */
+.tokens .chip { font: 500 var(--t-xs, 0.75rem)/1 ui-monospace, SFMono-Regular, Menlo, monospace; cursor: pointer; }
+.preview { display: grid; gap: var(--s1); }
+.preview-row { display: grid; grid-template-columns: minmax(0, 11rem) 1fr; gap: var(--s3); align-items: baseline; }
+.token-list { display: grid; grid-template-columns: max-content 1fr; gap: var(--s1) var(--s3); margin: 0 0 var(--s3); }
+.token-list dd { margin: 0; }
+.envelope-pick { margin-bottom: var(--s4); max-width: 26rem; }

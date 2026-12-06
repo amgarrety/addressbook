@@ -28,7 +28,7 @@
 {% for r in rows %}
 <tr>
   <td><span class="box"></span></td>
-  <td class="env"><strong style="font-weight:600">{{ mailing_name(r.h) }}</strong></td>
+  <td class="env"><strong style="font-weight:600">{{ r.envelope }}</strong></td>
   <td class="env">{% if r.addr %}{% for l in format_address(r.addr, zip4) %}{{ l }}<br>{% endfor %}{% else %}<em>No address on file</em>{% endif %}
     {% if r.h.followup_since %}<div class="flag">⚠ MAY BE OUT OF DATE{{ ': ' ~ r.h.followup_note if r.h.followup_note }}</div>{% endif %}</td>
   <td class="who">

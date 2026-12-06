@@ -5,6 +5,13 @@
 <a class="back" href="/groups">{{ ui.icon('back', 'i-sm') }}Groups</a>
 <div class="page-head"><div><h1>{{ g.name }}</h1>{% if g.description %}<p>{{ g.description }}</p>{% endif %}</div></div>
 
+<form method="post" action="/groups/{{ g.id }}/style" class="form envelope-pick" data-autosave>
+  <div class="field"><label for="es">Envelopes addressed as</label>
+    <select id="es" name="style">{% for s in styles %}<option value="{{ s.id }}" {{ 'selected' if style and s.id == style.id }}>{{ s.name }}</option>{% endfor %}</select>
+    <span class="hint"><a href="/envelopes">Edit envelope styles</a> · <span data-autosave-status role="status" aria-live="polite"></span></span></div>
+  <noscript><button class="btn btn-sm" data-autosave-button>Save</button></noscript>
+</form>
+
 <div class="actions" style="margin-bottom: var(--s5)">
   <a class="btn btn-primary" href="/groups/{{ g.id }}/print" target="_blank">{{ ui.icon('print', 'i-sm') }}Print checklist</a>
   <a class="btn" href="/groups/{{ g.id }}/labels" target="_blank">{{ ui.icon('labels', 'i-sm') }}Print labels</a>
@@ -30,14 +37,14 @@
     {% for r in rows %}
       {% set l = log.get(r.h.id) %}{% set p = prev.get(r.h.id) %}
       <tr>
-        <td><a class="envelope-name" href="/households/{{ r.h.id }}">{{ mailing_name(r.h) }}</a>
+        <td><a class="envelope-name" href="/households/{{ r.h.id }}">{{ r.envelope }}</a>
           {% if not r.addr %}<div class="small text-warn">No address</div>{% endif %}
           {% if r.h.followup_since %}<div class="small text-warn">{{ ui.icon('alert', 'i-sm') }}May be out of date{{ ': ' ~ r.h.followup_note if r.h.followup_note }}</div>{% endif %}</td>
         <td><input type="checkbox" data-h="{{ r.h.id }}" data-f="sent" {% if l and l.sent %}checked{% endif %} aria-label="Sent to {{ mailing_name(r.h) }}"></td>
         <td><input type="checkbox" data-h="{{ r.h.id }}" data-f="received" {% if l and l.received %}checked{% endif %} aria-label="Received from {{ mailing_name(r.h) }}"></td>
         <td class="muted">{% if p and p.received %}{{ ui.icon('check', 'i-sm') }}<span class="sr-only">Sent one in {{ year - 1 }}</span>{% endif %}</td>
         <td><form method="post" action="/groups/{{ g.id }}/remove/{{ r.h.id }}">
-          <button class="icon-btn" aria-label="Remove {{ mailing_name(r.h) }} from {{ g.name }}">{{ ui.icon('x', 'i-sm') }}</button></form></td>
+          <button class="icon-btn" aria-label="Remove {{ r.envelope }} from {{ g.name }}">{{ ui.icon('x', 'i-sm') }}</button></form></td>
       </tr>
     {% endfor %}
     </tbody>

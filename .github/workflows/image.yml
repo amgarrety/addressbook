@@ -28,6 +28,7 @@ jobs:
           python tests/test_import.py
           python tests/test_users.py
           python tests/test_vision.py
+          python tests/test_envelope.py
           PYTHONPATH=. python tests/smoke_test.py
 
   publish:

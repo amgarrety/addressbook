@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Envelope styles{% endblock %}
+{% block content %}
+<a class="back" href="/groups">{{ ui.icon('back', 'i-sm') }}Groups</a>
+<div class="page-head"><div><h1>Envelope styles</h1>
+  <p>How a group's envelopes are addressed. Each group picks a style; names fill in from each household's people and pets.</p></div></div>
+
+{% macro style_form(s=None) -%}
+<form method="post" action="/envelopes/save" class="form" data-style-form>
+  {% if s %}<input type="hidden" name="id" value="{{ s.id }}">{% endif %}
+  <div class="field"><label>Style name</label><input name="name" value="{{ s.name if s }}" placeholder="Christmas cards" required></div>
+  <div class="field"><label>Format</label>
+    <input name="template" value="{{ s.template if s }}" placeholder="{adults_full}[ and {children}]" required autocomplete="off" spellcheck="false" data-style-template class="envelope">
+    <span class="hint">Type any text. Tap a token to add it. Put a part in [square brackets] to leave it out when it's empty, like <code>[ and {pets}]</code>.</span></div>
+  <div class="chips tokens">{% for t, label in tokens.items() %}<button type="button" class="chip" data-token="{{ '{' ~ t ~ '}' }}" title="{{ label }}">{{ '{' ~ t ~ '}' }}</button>{% endfor %}</div>
+  <div class="preview" data-style-preview aria-live="polite"></div>
+  <div class="actions"><button class="btn btn-primary">Save style</button>{% if s %}<a class="btn btn-quiet" href="/envelopes">Cancel</a>{% endif %}</div>
+</form>
+{%- endmacro %}
+
+<section class="panel">
+  <ul class="rows">
+  {% for s in styles %}
+    <li>
+    {% if edit == s.id %}
+      <div class="panel-body">{{ style_form(s) }}</div>
+    {% else %}
+      <div class="row">
+        <span class="row-main"><span class="row-title">{{ s.name }}{% if loop.first %} <span class="badge">Default</span>{% endif %}</span>
+          <span class="row-sub"><code>{{ s.template }}</code>{% if s.used_by %} · used by {{ s.used_by }}{% endif %}</span>
+          {% if previews[s.id] %}<span class="row-sub envelope">{{ previews[s.id]|join(' · ') }}</span>{% endif %}</span>
+        <span class="row-end actions">
+          <a class="btn btn-quiet btn-sm" href="?edit={{ s.id }}">Edit</a>
+          {% if styles|length > 1 %}<form method="post" action="/envelopes/{{ s.id }}/delete" onsubmit="return confirm('Delete the style “{{ s.name|replace("'", "\\'") }}”?')">
+            <button class="icon-btn" aria-label="Delete {{ s.name }}">{{ ui.icon('trash', 'i-sm') }}</button></form>{% endif %}
+        </span>
+      </div>
+    {% endif %}
+    </li>
+  {% endfor %}
+  </ul>
+  <details class="disclose" {{ 'open' if not styles }}><summary>{{ ui.icon('plus', 'i-sm') }}New style</summary>
+    <div class="disclose-body">{{ style_form() }}</div></details>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Tokens</h2></div>
+  <div class="panel-body">
+    <dl class="token-list">{% for t, label in tokens.items() %}<dt><code>{{ '{' ~ t ~ '}' }}</code></dt><dd>{{ label }}</dd>{% endfor %}</dl>
+    <p class="small muted" style="margin:0">Adult or child is set on each person (or worked out from their birthday). If a token outside [brackets] has nothing to fill it, such as <code>{adults_full}</code> for a household with no people on file, that household's own Name on envelope is used instead.</p>
+  </div>
+</section>
+
+<script>
+document.querySelectorAll("[data-style-form]").forEach(function (form) {
+  var input = form.querySelector("[data-style-template]"), out = form.querySelector("[data-style-preview]"), timer;
+  function preview() {
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      if (!input.value.trim()) { out.replaceChildren(); return; }
+      fetch("/api/envelope-preview", { method: "POST", body: new URLSearchParams({ template: input.value }), credentials: "same-origin" })
+        .then(function (r) { return r.json(); }).then(function (d) {
+          out.replaceChildren();
+          d.problems.forEach(function (p) { var e = document.createElement("p"); e.className = "small text-warn"; e.textContent = p; out.append(e); });
+          d.previews.forEach(function (p) {
+            var row = document.createElement("div"); row.className = "preview-row";
+            var who = document.createElement("span"); who.className = "hint"; who.textContent = p.household;
+            var env = document.createElement("span"); env.className = "envelope"; env.textContent = p.envelope;
+            row.append(who, env); out.append(row);
+          });
+        });
+    }, 250);
+  }
+  form.querySelectorAll("[data-token]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var s = input.selectionStart ?? input.value.length, e = input.selectionEnd ?? s, t = b.dataset.token;
+      input.value = input.value.slice(0, s) + t + input.value.slice(e);
+      input.focus(); input.setSelectionRange(s + t.length, s + t.length); preview();
+    });
+  });
+  input.addEventListener("input", preview);
+  if (input.value) preview();
+});
+</script>
+{% endblock %}

@@ -116,6 +116,12 @@ CREATE TABLE IF NOT EXISTS street_counties (
     file TEXT PRIMARY KEY,       -- county GEOID whose street list is stored
     state TEXT NOT NULL, year INTEGER, loaded_at TEXT
 );
+CREATE TABLE IF NOT EXISTS envelope_styles (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    template TEXT NOT NULL,      -- free text with tokens, see app/envelope.py
+    sort_order INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS import_batches (
     id TEXT PRIMARY KEY,         -- random token in the preview URL
     created_at TEXT NOT NULL,
@@ -164,7 +170,9 @@ MIGRATIONS = {
                    "followup_since": "TEXT",    # date someone marked it out of date; NULL when it's fine
                    "followup_note": "TEXT"},    # what might be out of date   # which contacts import created it, for Undo
     "members": {"import_id": "TEXT",
-                "other_names": "TEXT"},   # previous or other last names, one per line (replaces maiden_name)
+                "other_names": "TEXT",   # previous or other last names, one per line (replaces maiden_name)
+                "age_group": "TEXT"},    # adult | child; NULL: worked out from the birthday, else adult
+    "groups": {"envelope_style_id": "INTEGER"},   # how envelopes for this group are addressed; NULL: the first style
     "street_states": {
         "total": "INTEGER",          # counties in the state; less than `counties` done means partly loaded
     },
@@ -189,6 +197,10 @@ def init_db():
             for col, decl in cols.items():
                 if col not in have:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+        if not db.execute("SELECT 1 FROM envelope_styles").fetchone():
+            from .envelope import DEFAULT_STYLES
+            db.executemany("INSERT INTO envelope_styles(name, template, sort_order) VALUES (?, ?, ?)",
+                           [(n, t, i) for i, (n, t) in enumerate(DEFAULT_STYLES)])
         # maiden_name became other_names (several allowed); move any old values over once
         db.execute("UPDATE members SET other_names = maiden_name, maiden_name = NULL "
                    "WHERE maiden_name IS NOT NULL AND maiden_name != ''")

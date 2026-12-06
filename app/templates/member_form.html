@@ -30,6 +30,12 @@
       <div class="field"><label for="ln">Last name</label><input id="ln" name="last_name" autocomplete="off" value="{{ m.last_name or '' if m else (h.name.split(',')[0] if ',' in h.name else '') }}"></div>
       <div class="field"><label for="nn">Goes by <span class="hint">optional</span></label><input id="nn" name="nickname" value="{{ m.nickname or '' if m }}"></div>
     </div>
+    <div class="field"><label for="ag">Adult or child <span class="hint">for envelopes</span></label>
+      <select id="ag" name="age_group">
+        <option value="" {{ 'selected' if not (m and m.age_group) }}>From the birthday (adult if none)</option>
+        <option value="adult" {{ 'selected' if m and m.age_group == 'adult' }}>Adult</option>
+        <option value="child" {{ 'selected' if m and m.age_group == 'child' }}>Child</option>
+      </select></div>
     <div class="field" id="other-names"><span class="label">Other names <span class="hint">maiden or earlier married names, searchable</span></span>
       {% set names = other_names(m) if m else [] %}
       {% for n in (names or ['']) %}<input name="other_names" value="{{ n }}" aria-label="Other name" autocomplete="off" style="margin-bottom: var(--s2)">{% endfor %}

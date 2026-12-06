@@ -13,6 +13,8 @@
   <div>
     <h1>{{ h.name }}</h1>
     <p>{% if h.archived %}<span class="badge">Archived</span> {% endif %}Envelope: <span class="envelope-name">{{ mailing_name(h) }}</span></p>
+    {% set diff = envelopes|rejectattr(1, 'equalto', mailing_name(h))|list %}
+    {% if diff %}<p class="small muted">{% for gname, e in diff %}{{ gname }}: <span class="envelope-name">{{ e }}</span>{{ ' · ' if not loop.last }}{% endfor %}</p>{% endif %}
   </div>
 </div>
 {% if h.notes %}<p class="notes">{{ h.notes }}</p>{% endif %}
