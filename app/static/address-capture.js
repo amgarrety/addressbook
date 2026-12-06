@@ -72,6 +72,31 @@
     sugg.hidden = !options.length;
   }
 
+  // A photo of an envelope can hold two addresses (sender and recipient): offer the one not used.
+  function showAlternatives(box, form, status, alts) {
+    let el = box.querySelector("[data-capture-alts]");
+    if (!el) {
+      el = Object.assign(document.createElement("div"), { className: "capture-suggestions" });
+      el.setAttribute("data-capture-alts", "");
+      box.append(el);
+    }
+    el.replaceChildren();
+    if (!alts.length) { el.hidden = true; return; }
+    const label = Object.assign(document.createElement("span"), { className: "hint", textContent: "Also on the photo:" });
+    el.append(label, ...alts.map((a) => {
+      const b = Object.assign(document.createElement("button"), { type: "button", className: "chip" });
+      b.textContent = [a.name, a.line1, a.city].filter(Boolean).join(", ");
+      b.addEventListener("click", async () => {
+        const lines = [a.name, a.line1, a.line2, `${a.city}, ${a.state} ${a.postal_code}`].filter(Boolean).join("\n");
+        status.textContent = "Reading…";
+        try { fill(form, await post("/api/parse-address", new URLSearchParams({ text: lines })), status); el.hidden = true; }
+        catch (e) { status.textContent = e.message; status.classList.add("text-warn"); }
+      });
+      return b;
+    }));
+    el.hidden = false;
+  }
+
   async function post(url, body) {
     const r = await fetch(url, { method: "POST", body });
     const data = await r.json().catch(() => ({}));
@@ -114,6 +139,7 @@
         const data = await post("/api/scan-address", body);
         if (data.text) { text.value = data.text; open(); }  // show what was read so it can be corrected
         fill(form, data, status);
+        showAlternatives(box, form, status, data.alternatives || []);
       } catch (e) {
         status.textContent = e.message;
         status.classList.add("text-warn");

@@ -57,6 +57,22 @@
 </section>
 
 <section class="panel">
+  <div class="panel-head"><h2>{{ ui.icon('camera') }}Reading photos of addresses</h2></div>
+  <div class="panel-body form">
+    {% if vision == 'off' %}
+    <p class="small" style="margin:0">Using basic text recognition on this server, which struggles with handwriting and angled photos. For much better results, set <code>GOOGLE_MAPS_API_KEY</code> (or <code>GOOGLE_VISION_API_KEY</code>) and enable the Cloud Vision API for that key's Google Cloud project.</p>
+    {% elif vision == 'limit' %}
+    <p class="small text-warn" style="margin:0">This month's Google allowance used ({{ vision_used }} of {{ vision_limit }}). Photos are read on this server until next month.</p>
+    {% elif vision.startswith('error') %}
+    <p class="small text-warn" style="margin:0">Google didn't read the last photo, so this server read it instead. Google said: {{ vision[7:] }}</p>
+    <p class="small muted" style="margin:0">Usually this means the Cloud Vision API isn't enabled for the key's project, or the key's API restrictions don't include it. Fix it in the Google Cloud console; the next photo tries again.</p>
+    {% else %}
+    <p class="small" style="margin:0">Photos are read by Google Cloud Vision, which handles print and handwriting. {{ vision_used }} of {{ vision_limit }} used this month (Google's free allowance is 1,000).</p>
+    {% endif %}
+  </div>
+</section>
+
+<section class="panel">
   <div class="panel-head"><h2>{{ ui.icon('camera') }}iPhone Shortcut for scanning</h2></div>
   <div class="panel-body">
     <p class="small muted">The Shortcut reads the envelope with your iPhone's own text recognition (the same engine as Live Text, which handles neat handwriting better than the server scanner). It opens this app with the address filled in so you can check it and save.</p>

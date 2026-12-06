@@ -793,6 +793,17 @@ async def api_scan_address(request: Request):
         parsed = await run_in_threadpool(ocr.read_address, data)
     except ocr.OCRError as e:
         return JSONResponse({"error": str(e)}, status_code=422)
+    # An envelope holds two addresses. Prefer one that isn't already on file (yours, as the recipient).
+    options = [parsed] + parsed.pop("alternatives", [])
+    if len(options) > 1:
+        with get_db() as db:
+            saved = [dict(a) for a in db.execute("SELECT line1, city, postal_code FROM addresses WHERE is_current = 1")]
+        fresh = [o for o in options if not any(importer.same_address(o, s) for s in saved)]
+        pick = (fresh or options)[0]
+        others = [o for o in options if o is not pick]
+        parsed = dict(pick, text=parsed.get("text", ""), engine=parsed.get("engine"),
+                      alternatives=[{k: o[k] for k in ("name", "line1", "line2", "city", "state", "postal_code")}
+                                    for o in others])
     return await run_in_threadpool(check.enrich, parsed)
 
 
@@ -1193,7 +1204,7 @@ def settings_page(request: Request):
     base_url = BASE_URL or str(request.base_url).rstrip("/")
     return render(request, "settings.html", users=users, base_url=base_url, import_count=import_count, dupes=dupes,
                   street_counties=streets.stored_counties(),
-                  usps_on=usps.configured(), usps_queued=usps.queued_count(), usps_auto=usps.auto_on(), google_used=google_addr.used_this_month(),
+                  usps_on=usps.configured(), usps_queued=usps.queued_count(), usps_auto=usps.auto_on(), google_used=google_addr.used_this_month(), vision=ocr.vision_status(), vision_used=ocr.vision_used_this_month(), vision_limit=ocr.VISION_MONTHLY_LIMIT,
                   google_limit=google_addr.MONTHLY_LIMIT, status_counts=status_counts)
 
 

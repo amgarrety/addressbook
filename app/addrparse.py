@@ -62,6 +62,20 @@ def household_from_name(name: str) -> str:
     return n
 
 
+def parse_all(text: str) -> list[dict]:
+    """Every address in the text, top to bottom: an envelope has the return address and the recipient's.
+    Each block ends at a city/state/ZIP line and starts after the one before."""
+    lines = [l for l in re.split(r"[\r\n]+", text or "")]
+    blocks, start = [], 0
+    for i, l in enumerate(lines):
+        m = [x for x in STATE_ZIP.finditer(_tidy(l)) if x.group(1).upper() in STATES]
+        if m:
+            blocks.append("\n".join(lines[start:i + 1]))
+            start = i + 1
+    found = [r for r in (parse(b) for b in blocks) if r["found"]]
+    return found or [parse(text)]
+
+
 def parse(text: str) -> dict:
     """Best-effort fields. `found` is True only when a street, city, state and ZIP were all identified."""
     raw_lines = [_tidy(l) for l in re.split(r"[\r\n]+", text or "")]

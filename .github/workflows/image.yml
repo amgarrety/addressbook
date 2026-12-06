@@ -27,6 +27,7 @@ jobs:
           python tests/test_addrcheck.py
           python tests/test_import.py
           python tests/test_users.py
+          python tests/test_vision.py
           PYTHONPATH=. python tests/smoke_test.py
 
   publish:

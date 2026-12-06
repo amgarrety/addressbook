@@ -60,7 +60,9 @@ Use **Reminders → Send test notification** to check it. Alerts go out at `NOTI
 ## Street data and address verification setup
 
 1. **Street lists:** nothing to set up. They're fetched one county at a time the first time a scan needs them.
-2. **Address verification: Google Address Validation (free for this use).** It returns USPS's own answer (CASS-certified, with the same Y/D/S/N codes) and gives 5,000 free requests a month.
+2. **Reading photos: Google Cloud Vision.** The same key reads scanned envelopes, print and handwriting, if you enable the *Cloud Vision API* in that key's Google Cloud project (and add it to the key's API restrictions, if it has any). 1,000 photos a month are free; the app stops at 900 (`GOOGLE_VISION_MONTHLY_LIMIT`). Without it, photos are read on the server by Tesseract, which handles clean print only. Settings → *Reading photos of addresses* shows which is in use and Google's last error, if any. A separate key can go in `GOOGLE_VISION_API_KEY`.
+
+3. **Address verification: Google Address Validation (free for this use).** It returns USPS's own answer (CASS-certified, with the same Y/D/S/N codes) and gives 5,000 free requests a month.
      1. In the Google Cloud console, create a project, turn on billing (a card is required even for free use), and enable the **Address Validation API**.
      2. Under *APIs & Services → Credentials*, create an API key. Restrict it to the Address Validation API. Leave *Application restrictions* at *None* (the key is only used by the server and never reaches a browser); if you'd rather restrict it, use *IP addresses* with your home's public IP.
      3. Under *APIs & Services → Address Validation API → Quotas*, set requests per day to something like 200. This is a hard stop in Google's own system.
