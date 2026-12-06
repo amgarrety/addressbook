@@ -26,3 +26,28 @@ for text, want in CASES:
     if diffs: bad += 1; print("FAIL", repr(text[:30]), diffs)
 print(f"{len(CASES)-bad}/{len(CASES)} parser cases pass")
 assert bad == 0
+
+# --- Who a label is addressed to ---
+from app.names import from_lines
+NAME_CASES = [
+  (["John Smith"], "Smith, John", [("John", "Smith")]),
+  (["Mr. John A. Smith Jr."], "Smith, John", [("John", "Smith")]),
+  (["John & Jane Smith"], "Smith, John & Jane", [("John", "Smith"), ("Jane", "Smith")]),
+  (["John and Jane Smith and family"], "Smith, John & Jane", [("John", "Smith"), ("Jane", "Smith")]),
+  (["Mr. & Mrs. John Smith"], "Smith, John", [("John", "Smith")]),
+  (["Dr. and Mrs. John Smith"], "Smith, John", [("John", "Smith")]),
+  (["John Smith & Jane Doe"], "Smith, John & Jane Doe", [("John", "Smith"), ("Jane", "Doe")]),
+  (["John, Jane & Billy Smith"], "Smith, John, Jane & Billy", [("John", "Smith"), ("Jane", "Smith"), ("Billy", "Smith")]),
+  (["The Smith Family"], "Smith", []),
+  (["The Smiths"], "Smith", []),
+  (["Ross Holland", "Kate Holland"], "Holland, Ross & Kate", [("Ross", "Holland"), ("Kate", "Holland")]),
+  (["First Baptist Church"], "First Baptist Church", []),
+]
+for lines, household, people in NAME_CASES:
+    r = from_lines(lines)
+    assert r["household"] == household and [(p["first"], p["last"]) for p in r["people"]] == people, (lines, r)
+assert from_lines(["Ross Holland", "Kate Holland"])["mailing_name"] == "Ross & Kate Holland"
+assert from_lines(["Dan & Emily Carter", "and family"])["mailing_name"] == "Dan & Emily Carter and family"
+r = parse("USA FOREVER\nMR & MRS JOHN SMITH\n45 ELM ST\nDOVER PA 17315")
+assert (r["name"], r["household"], r["people"][0]["first"]) == ("Mr & Mrs John Smith", "Smith, John", "John"), r
+print(f"{len(NAME_CASES)}/{len(NAME_CASES)} name cases pass")

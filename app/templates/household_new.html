@@ -3,7 +3,7 @@
 {% block title %}Add household{% endblock %}
 {% block content %}
 <a class="back" href="/households">{{ ui.icon('back', 'i-sm') }}Households</a>
-<div class="page-head"><div><h1>Add household</h1><p>People and pets come next.</p></div></div>
+<div class="page-head"><div><h1>Add household</h1><p>Scan or paste a label to fill this in, or type it.</p></div></div>
 <form method="post" class="form">
   <section class="panel"><div class="panel-body form">
     <div class="field"><label for="name">Household name</label>
@@ -18,6 +18,21 @@
     <div class="panel-body form">{{ ui.address_capture() }}{{ ui.address_fields() }}</div>
   </section>
 
+  <section class="panel">
+    <div class="panel-head"><h2>People</h2></div>
+    <div class="panel-body form">
+      <p class="small muted" style="margin:0">Filled in from a scanned label when it names them. Birthdays, pets and more can be added after saving.</p>
+      <div data-people>
+        <div class="field-row person-row" data-person>
+          <div class="field"><label>First name</label><input name="person_first" autocomplete="off"></div>
+          <div class="field"><label>Last name</label><input name="person_last" autocomplete="off"></div>
+          <button type="button" class="icon-btn" data-person-remove aria-label="Remove this person">{{ ui.icon('x', 'i-sm') }}</button>
+        </div>
+      </div>
+      <button type="button" class="btn btn-quiet btn-sm" data-person-add>{{ ui.icon('plus', 'i-sm') }}Add another person</button>
+    </div>
+  </section>
+
   {% if groups %}
   <section class="panel">
     <div class="panel-head"><h2>Groups</h2></div>
@@ -30,6 +45,6 @@
     <textarea id="hnotes" name="household_notes" rows="2"></textarea>
   </div></section>
 
-  <button class="btn btn-primary btn-block">Save and add people</button>
+  <button class="btn btn-primary btn-block">Save household</button>
 </form>
 {% endblock %}

@@ -7,6 +7,8 @@ import re
 
 import usaddress
 
+from . import names as label_names
+
 STATE_ZIP = re.compile(r"\b([A-Za-z]{2})\.?\s+(\d{5})(?:[-\s]?(\d{4}))?\b")
 STATES = set("""AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM
 NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY PR VI GU AS MP AA AE AP""".split())
@@ -137,12 +139,18 @@ def parse(text: str) -> dict:
             pass
         result["line1"] = nice_case(line1.strip(" ,"))
         result["line2"] = nice_case(re.sub(r"#\s+", "#", line2).strip(" ,"))
-        names = [l for l in above[:street_i] if not re.search(r"\d{3,}", l)]
-        if names:
-            result["name"] = nice_case(names[0])
-            result["name"] = re.sub(r"^(from|return to)[:\s]+", "", result["name"], flags=re.I)
+        # Who it's addressed to: the name-like lines right above the street (up to three)
+        who = []
+        for l in reversed(above[:street_i]):
+            l = re.sub(r"^(from|return to|to|ship to)[:\s]+", "", l, flags=re.I).strip()
+            if not label_names.looks_like_name(l) or len(who) == 3:
+                break
+            who.insert(0, nice_case(l))
+        if who:
+            n = label_names.from_lines(who)
+            result["name"] = n["mailing_name"]
+            result["household"] = n["household"] or household_from_name(n["mailing_name"])
+            result["people"] = n["people"]
 
     result["found"] = bool(result["line1"] and result["city"] and result["state"] and result["postal_code"])
-    if result["name"]:
-        result["household"] = household_from_name(result["name"])
     return result

@@ -85,3 +85,12 @@ from app import version
 version.BUILD, version.COMMIT, version.BUILT = "61", "f7b5766", "2026-12-06T18:02:11-05:00"
 assert version.detail() == "Version 61 · built Dec 6, 2026 · commit f7b5766", version.detail()
 print("VERSION OK")
+
+# Add household with people from the form
+c2 = TestClient(main.app); c2.post("/login", data={"username": "admin", "password": "admin-pass-1"})
+page = c2.get("/households/new").text
+assert 'name="person_first"' in page and "Add another person" in page
+r = c2.post("/households/new", data={"name": "Carter, Dan & Emily", "mailing_name": "Dan & Emily Carter",
+                                     "person_first": ["Dan", "Emily", ""], "person_last": ["Carter", "Carter", ""]})
+assert "Household added with 2 people" in r.text and "Emily" in r.text, r.text[:300]
+print("ADD HOUSEHOLD WITH PEOPLE OK")

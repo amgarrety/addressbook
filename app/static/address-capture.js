@@ -2,6 +2,42 @@
 (() => {
   const FIELDS = ["line1", "line2", "city", "state", "postal_code"];
 
+  // People named on the label go into the People rows of the new-household form, if no one has typed there.
+  function fillPeople(form, people) {
+    const list = form.querySelector("[data-people]");
+    if (!list || !people.length) return;
+    const rows = [...list.querySelectorAll("[data-person]")];
+    if (rows.some((r) => [...r.querySelectorAll("input")].some((i) => i.value.trim() && !i.classList.contains("is-filled")))) return;
+    rows.slice(1).forEach((r) => r.remove());
+    people.forEach((p, i) => {
+      const row = i === 0 ? rows[0] : addPerson(list);
+      const [first, last] = row.querySelectorAll("input");
+      first.value = [p.first, p.middle].filter(Boolean).join(" ");
+      last.value = p.last || "";
+      first.classList.add("is-filled");
+      last.classList.add("is-filled");
+    });
+  }
+
+  function addPerson(list) {
+    const row = list.querySelector("[data-person]").cloneNode(true);
+    row.querySelectorAll("input").forEach((i) => { i.value = ""; i.classList.remove("is-filled"); });
+    list.append(row);
+    return row;
+  }
+
+  document.querySelectorAll("[data-people]").forEach((list) => {
+    const add = list.parentElement.querySelector("[data-person-add]");
+    if (add) add.addEventListener("click", () => addPerson(list).querySelector("input").focus());
+    list.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-person-remove]");
+      if (!btn) return;
+      const rows = list.querySelectorAll("[data-person]");
+      if (rows.length > 1) btn.closest("[data-person]").remove();
+      else btn.closest("[data-person]").querySelectorAll("input").forEach((i) => { i.value = ""; i.classList.remove("is-filled"); });
+    });
+  });
+
   function fill(form, data, status) {
     const filled = [];
     const set = (name, value) => {
@@ -17,6 +53,7 @@
     const empty = (n) => { const el = form.querySelector(`[name="${n}"]`); return el && !el.value.trim(); };
     if (data.name && empty("mailing_name")) set("mailing_name", data.name);
     if (data.household && empty("name")) set("name", data.household);
+    fillPeople(form, data.people || []);
 
     if (data.usps && data.usps.status === "Y") {
       status.textContent = "Filled in and verified. Check the name before saving.";

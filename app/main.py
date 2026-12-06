@@ -353,7 +353,16 @@ async def household_new(request: Request):
                        force=form.get("usps_pending") == "1")
         for gid in form.getlist("groups"):
             db.execute("INSERT OR IGNORE INTO group_members VALUES (?, ?)", (int(gid), hid))
-    return go(f"/households/{hid}", request, "Household added. Add people and pets below.")
+        added = 0
+        for i, (first, last) in enumerate(zip(form.getlist("person_first"), form.getlist("person_last"))):
+            first, last = " ".join(str(first).split()), " ".join(str(last).split())
+            if first:
+                db.execute("INSERT INTO members(household_id, kind, first_name, last_name, sort_order) "
+                           "VALUES (?, 'person', ?, ?, ?)", (hid, first, last or None, i))
+                added += 1
+    return go(f"/households/{hid}", request,
+              f"Household added with {added} {'person' if added == 1 else 'people'}. Add birthdays and pets below."
+              if added else "Household added. Add people and pets below.")
 
 
 @app.get("/households/{hid}", response_class=HTMLResponse)
