@@ -17,7 +17,11 @@ services:
       # Push notifications (pick one or both):
       # NTFY_URL: https://ntfy.sh/garrety-people-<random>
       # NOTIFY_WEBHOOK_URL: http://192.168.50.100:8123/api/webhook/people-reminders
-      # USPS address checking (free app at developers.usps.com). Leave unset to turn it off.
+      # Address checking with USPS data. Set ONE of these; leave both unset to turn checking off.
+      # Google Address Validation (5,000 free a month; see README):
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      # GOOGLE_MONTHLY_LIMIT: "4500"   # the app stops checking at this many requests a month
+      # USPS Addresses API (needs a paid USPS Addresses API license since Aug 2026):
       USPS_CLIENT_ID: ${USPS_CLIENT_ID:-}
       USPS_CLIENT_SECRET: ${USPS_CLIENT_SECRET:-}
       # USPS_API_BASE: https://apis-tem.usps.com   # USPS's test environment, if your app is approved for it

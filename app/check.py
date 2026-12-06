@@ -32,8 +32,8 @@ def enrich(parsed: dict) -> dict:
         try:
             check = usps.lookup({k: out.get(k) for k in FIELDS})
         except usps.RateLimited:
-            check = {"status": "busy", "message": "USPS's hourly limit is used up. The address will be checked "
-                                                  "in the background after you save."}
+            check = {"status": "busy", "message": "The address-check limit is used up for now. The address will "
+                                                  "be checked in the background after you save."}
         except usps.USPSError as e:
             check = {"status": "error", "message": str(e)}
         std = check.get("fields")

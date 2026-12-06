@@ -22,7 +22,7 @@ A small self-hosted address book for a household's shared contacts: card lists, 
   - *iPhone Shortcut* uses the phone's own text recognition (the Live Text engine), then opens the app with the address filled in. Setup steps are under Settings. The text is passed after `#` in the link, so it never reaches the server or Cloudflare logs.
   - If the scan finds a name line, it also fills in the household name ("Okafor") and envelope name ("The Okafor Family") when those are still empty.
 - **Street-name correction.** Scanned or pasted street names are checked against the real streets in that ZIP. The first scan in a county fetches that county's street list (a Census Bureau TIGER/Line address-range file) and stores it; a one-time ZIP-to-county table tells it which county. Only public county files are requested, never your addresses. It fixes misreadings like "Orchnrd Ln" → "Orchard Ln" and offers choices when it isn't sure. It can't fix a misread house number.
-- **USPS checking.** With USPS API credentials set, scans are confirmed with USPS and filled in with the post office's standard form and ZIP+4. Saved addresses are checked in the background, and you approve or dismiss each suggested change. USPS gives new apps 60 lookups an hour, so the background checker stays under 48 an hour and results are cached. Home lists addresses that need a look.
+- **USPS checking.** With a Google Maps API key (Address Validation, USPS CASS mode) or USPS API credentials set, scans are confirmed against USPS data and filled in with the post office's standard form and ZIP+4. Saved addresses are checked in the background, and you approve or dismiss each suggested change. Results are cached; with USPS the background checker stays under 48 lookups an hour, and with Google the app stops at a monthly cap below the free allowance. Home lists addresses that need a look.
 - **Import contacts.** Upload a vCard (.vcf) from iPhone/iCloud, Mac Contacts, Google or Outlook, or a Google or Outlook CSV. A selection screen groups people who share an address into one household, unticks anyone already in People and business-only cards, and can add everything to groups. Birthdays (including Apple's no-year dates), anniversaries, emails, phones and home addresses come across; imported addresses get the same street and USPS checks.
 - **Dashboard.** Shows the next 45 days and households with no current address.
 - **Other.** Search across names (other names included), cities and streets. Multiple users. Database backup download and a full CSV export. Can be installed to the phone home screen (PWA).
@@ -60,7 +60,17 @@ Use **Reminders → Send test notification** to check it. Alerts go out at `NOTI
 ## USPS and street data setup
 
 1. **Street lists:** nothing to set up. They're fetched one county at a time the first time a scan needs them.
-2. **USPS:** sign in at developers.usps.com, add an app, and copy its client ID and secret (the portal may call them Consumer Key and Secret). Put them in `.env` as `USPS_CLIENT_ID` / `USPS_CLIENT_SECRET` and run `docker compose up -d`. Then Settings → *USPS address checking* → *Check all addresses*.
+2. **Address checking (pick one):**
+   - **Google Address Validation (recommended, free for this use).** It returns USPS's own answer (CASS-certified, with the same Y/D/S/N codes) and gives 5,000 free requests a month.
+     1. In the Google Cloud console, create a project, turn on billing (a card is required even for free use), and enable the **Address Validation API**.
+     2. Under *APIs & Services → Credentials*, create an API key. Restrict it to the Address Validation API. Leave *Application restrictions* at *None* (the key is only used by the server and never reaches a browser); if you'd rather restrict it, use *IP addresses* with your home's public IP.
+     3. Under *APIs & Services → Address Validation API → Quotas*, set requests per day to something like 200. This is a hard stop in Google's own system.
+     4. Put the key in `.env` as `GOOGLE_MAPS_API_KEY` and run `docker compose up -d`. The log shows `Address checking uses Google Address Validation (USPS CASS)`. Then Settings → *USPS address checking* → *Check all addresses*.
+
+     The app also counts its own requests and stops at `GOOGLE_MONTHLY_LIMIT` (default 4,500) each month, so it stays under the free 5,000.
+   - **USPS Addresses API.** Since August 1, 2026 this needs a signed USPS Addresses API license and a funded Enterprise Payment Account, with a monthly fee. Without the license, sign-in works but every lookup returns 403. With a license, add an app at developers.usps.com, put its Consumer Key and Secret in `.env` as `USPS_CLIENT_ID` / `USPS_CLIENT_SECRET`, and run `docker compose up -d`.
+
+   If both are set, Google is used. `ADDRESS_PROVIDER=usps` overrides that.
 
 USPS's notice for its address APIs says they're for use with USPS shipping or mailing services. Checking addresses you mail cards to fits that, but read the current terms when you sign up.
 

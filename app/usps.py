@@ -1,7 +1,13 @@
-"""USPS Addresses API v3: confirm an address exists and get its standard form with ZIP+4.
+"""Confirm an address exists and get its USPS standard form with ZIP+4.
 
-New USPS apps get 60 requests an hour by default, so every call goes through one limiter,
-results are cached, and the background checker only uses what scans leave unused.
+Two providers give the same answer (a USPS DPV code):
+- Google Address Validation API in USPS CASS mode, when GOOGLE_MAPS_API_KEY is set (5,000 free a month).
+- USPS Addresses API v3, when USPS_CLIENT_ID / USPS_CLIENT_SECRET are set. Since August 2026 USPS requires
+  a signed Addresses API license, and new apps get 60 requests an hour.
+Google wins when both are set; ADDRESS_PROVIDER=usps or =google overrides that.
+
+Every call goes through one limiter, results are cached, and the background checker only uses what
+scans leave unused.
 """
 import asyncio
 import json
@@ -14,6 +20,7 @@ from datetime import datetime
 
 import httpx
 
+from . import google_addr
 from .addrparse import nice_case
 from .db import get_db, meta_get, meta_set
 
@@ -22,7 +29,20 @@ log = logging.getLogger("people.usps")
 CLIENT_ID = os.environ.get("USPS_CLIENT_ID")
 CLIENT_SECRET = os.environ.get("USPS_CLIENT_SECRET")
 API_BASE = os.environ.get("USPS_API_BASE", "https://apis.usps.com").rstrip("/")
-HOURLY_LIMIT = int(os.environ.get("USPS_HOURLY_LIMIT", "60"))
+
+
+def _provider() -> str | None:
+    want = os.environ.get("ADDRESS_PROVIDER", "").lower()
+    usps_ok, google_ok = bool(CLIENT_ID and CLIENT_SECRET), google_addr.configured()
+    if want == "usps" and usps_ok:
+        return "usps"
+    if want == "google" and google_ok:
+        return "google"
+    return "google" if google_ok else ("usps" if usps_ok else None)
+
+
+PROVIDER = _provider()
+HOURLY_LIMIT = int(os.environ.get("USPS_HOURLY_LIMIT", "600" if PROVIDER == "google" else "60"))
 BACKGROUND_SHARE = 0.75  # the background checker stops at 75% of the hourly limit; scans get the rest
 KEEP_UPPERCASE = os.environ.get("USPS_UPPERCASE", "0") == "1"  # USPS returns capitals; default is to tidy them
 
@@ -35,7 +55,7 @@ DPV_MEANING = {
 
 
 def configured() -> bool:
-    return bool(CLIENT_ID and CLIENT_SECRET)
+    return PROVIDER is not None
 
 
 class RateLimited(Exception):
@@ -116,6 +136,13 @@ def lookup(fields: dict, background: bool = False, client: httpx.Client | None =
         return {"status": "error", "message": "Needs at least a street and a state or ZIP to check."}
 
     limiter.take(background)
+    if PROVIDER == "google":
+        result = _lookup_google(fields, client)
+        if result["status"] != "error":
+            with get_db() as db:
+                db.execute("INSERT OR REPLACE INTO usps_cache(key, response) VALUES (?, ?)",
+                           (key, json.dumps(result)))
+        return result
     own = client is None
     client = client or _client()
     try:
@@ -151,6 +178,32 @@ def lookup(fields: dict, background: bool = False, client: httpx.Client | None =
     with get_db() as db:
         db.execute("INSERT OR REPLACE INTO usps_cache(key, response) VALUES (?, ?)", (key, json.dumps(result)))
     return result
+
+
+def _lookup_google(fields: dict, client: httpx.Client | None) -> dict:
+    own = client is None
+    client = client or _client()
+    try:
+        status, body = google_addr.request(fields, client)
+    except google_addr.MonthlyLimit:
+        log.warning("Google monthly limit reached (%s); checks pause until next month", google_addr.MONTHLY_LIMIT)
+        raise RateLimited()
+    except httpx.HTTPError as e:
+        raise USPSError(f"Couldn't reach Google: {e.__class__.__name__}")
+    finally:
+        if own:
+            client.close()
+    if status == 429:
+        raise RateLimited()
+    if status != 200:
+        raise USPSError(google_addr.error_text(status, body))
+    res = google_addr.parse(body)
+    if res["status"] == "none":
+        return {"status": "none", "message": "USPS couldn't find this address."}
+    if res["status"] == "error":
+        return res
+    std = {k: (v if k in ("state", "postal_code") else _tidy(v)) for k, v in res["fields"].items()}
+    return {"status": res["status"], "message": DPV_MEANING[res["status"]], "fields": std}
 
 
 def differs(saved: dict, std: dict) -> bool:
@@ -223,11 +276,15 @@ def queued_count() -> int:
         return db.execute("SELECT COUNT(*) FROM addresses WHERE usps_queued = 1").fetchone()[0]
 
 
-async def worker(interval: float = 75.0):
-    """One saved address every 75 seconds (48 an hour), pausing whenever the hourly budget is short."""
+async def worker(interval: float | None = None):
+    """One saved address at a time: every 75 seconds with USPS (48 an hour), every 5 seconds with Google.
+    Pauses whenever the hourly budget is short."""
     if not configured():
-        log.info("USPS_CLIENT_ID / USPS_CLIENT_SECRET not set; USPS checking disabled")
+        log.info("No GOOGLE_MAPS_API_KEY or USPS_CLIENT_ID / USPS_CLIENT_SECRET set; address checking disabled")
         return
+    if interval is None:
+        interval = 5.0 if PROVIDER == "google" else 75.0
+    log.info("Address checking uses %s", "Google Address Validation (USPS CASS)" if PROVIDER == "google" else "USPS")
     while True:
         with get_db() as db:
             row = db.execute("SELECT id FROM addresses WHERE usps_queued = 1 ORDER BY id LIMIT 1").fetchone()
