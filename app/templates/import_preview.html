@@ -4,7 +4,7 @@
 {% block content %}
 <a class="back" href="/import">{{ ui.icon('back', 'i-sm') }}Upload a different file</a>
 <div class="page-head"><div><h1>Choose who to import</h1>
-  <p>{{ people }} contact{{ 's' if people != 1 }} found. People at the same address are grouped into one household. Anyone already in People starts unticked.</p></div></div>
+  <p>{{ people }} contact{{ 's' if people != 1 }} found. People at the same address are grouped into one household, using each card's home address when it has one; choose a different address where it offers a choice. Cards for the same person are combined, and anyone already in People starts unticked.</p></div></div>
 
 <form method="post" id="import-form" class="form">
   <div class="import-tools">
@@ -24,10 +24,19 @@
           <input type="checkbox" class="hh-check" aria-label="All of {{ h.name }}">
           <span class="row-main">
             <span class="row-title">{{ h.name }}</span>
+            {% set opts = h.address_options or [] %}
+            {% if opts|length > 1 and not h.existing_id %}
+            <label class="sr-only" for="addr-{{ hi }}">Address for {{ h.name }}</label>
+            <select id="addr-{{ hi }}" name="addr-{{ hi }}" class="addr-pick">
+              {% for o in opts %}<option value="{{ loop.index0 }}">{{ o.label }}{{ ' (' ~ o.who ~ ')' if h.people|length > 1 and o.who }}: {{ o.line1 }}{{ ', ' ~ o.city if o.city }}</option>{% endfor %}
+              <option value="none">No address</option>
+            </select>
+            {% else %}
             <span class="facts">
-              {% if h.address %}<span>{{ ui.icon('pin') }}{{ h.address.line1 }}{{ ', ' ~ h.address.city if h.address.city }}{{ ' ' ~ h.address.state if h.address.state }}</span>
+              {% if h.address %}<span>{{ ui.icon('pin') }}{{ h.address.label ~ ': ' if h.address.label and h.address.label != 'Address' }}{{ h.address.line1 }}{{ ', ' ~ h.address.city if h.address.city }}{{ ' ' ~ h.address.state if h.address.state }}</span>
               {% else %}<span class="text-warn">{{ ui.icon('alert') }}No address</span>{% endif %}
             </span>
+            {% endif %}
             {% if h.existing_id %}
             <label class="check small"><input type="checkbox" name="merge-{{ hi }}" value="1" checked> Add to existing household “{{ h.existing_name }}” (same address)</label>
             <input type="hidden" name="merge-{{ hi }}" value="0">
@@ -41,6 +50,7 @@
             <span><span class="import-name">{{ display_name(p) }}</span>
               {% if p.dup %}<span class="badge">Already in People</span>{% endif %}
               {% if p.business %}<span class="badge">Business</span>{% endif %}
+              {% if p.cards and p.cards > 1 %}<span class="badge">{{ p.cards }} cards combined</span>{% endif %}
               <span class="facts">
                 {% if p.bday %}<span>{{ ui.icon('cake') }}{{ fmt_md(p.bday[0], p.bday[1], p.bday[2]) }}</span>{% endif %}
                 {% if p.email %}<span>{{ ui.icon('email') }}{{ p.email }}</span>{% endif %}

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Possible duplicates{% endblock %}
+{% block content %}
+<a class="back" href="/settings">{{ ui.icon('back', 'i-sm') }}Settings</a>
+<div class="page-head"><div><h1>Possible duplicates</h1>
+  <p>People with the same first and last name. Delete the copies you don't want; when a copy is the only person in its household, the empty household goes too.</p></div></div>
+
+{% for name, rows in groups.items() %}
+<section class="panel">
+  <div class="panel-head"><h2>{{ name }} <span class="count">{{ rows|length }}</span></h2></div>
+  <ul class="rows">
+  {% for m in rows %}
+    <li class="row">
+      <span class="row-main">
+        <a class="row-title" href="/households/{{ m.household_id }}">{{ m.hname }}</a>
+        <span class="facts">
+          {% if m.line1 %}<span>{{ ui.icon('pin') }}{{ m.line1 }}{{ ', ' ~ m.city if m.city }}</span>{% else %}<span class="text-warn">No address</span>{% endif %}
+          {% if m.birth_month %}<span>{{ ui.icon('cake') }}{{ fmt_md(m.birth_month, m.birth_day, m.birth_year) }}</span>{% endif %}
+          {% if m.email %}<span>{{ ui.icon('email') }}{{ m.email }}</span>{% endif %}
+          {% if m.hsize > 1 %}<span>{{ m.hsize }} people in household</span>{% endif %}
+        </span>
+      </span>
+      <span class="row-end">
+        <form method="post" action="/members/{{ m.id }}/delete" onsubmit="return confirm('Delete this copy of {{ name|replace("'", "\\'") }}?')">
+          <input type="hidden" name="next" value="/duplicates"><input type="hidden" name="delete_empty" value="1">
+          <button class="btn btn-quiet danger btn-sm">{{ ui.icon('trash', 'i-sm') }}Delete</button></form>
+      </span>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+{% else %}
+<section class="panel">{{ ui.empty('No duplicates found.') }}</section>
+{% endfor %}
+{% endblock %}

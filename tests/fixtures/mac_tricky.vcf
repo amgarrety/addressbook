@@ -1,0 +1,44 @@
+BEGIN:VCARD
+VERSION:3.0
+N:Carter;Emily;;;
+FN:Emily Carter
+TEL;type=CELL;type=VOICE;type=pref:(717) 555-0143
+item1.ADR;type=WORK;type=pref:;;100 E Market St;York;PA;17401;United States
+item1.X-ABADR:us
+item2.ADR;type=HOME:;;418 Maple Ave;York;PA;17403;United States
+item2.X-ABADR:us
+BDAY:1986-12-09
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Carter;Emily;;;
+FN:Emily Carter
+EMAIL;type=INTERNET;type=HOME;type=pref:emily@example.com
+item1.ADR;type=HOME;type=pref:;;418 Maple Ave;York;PA;17403;
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Carter;Dan;;;
+FN:Dan Carter
+item1.ADR;type=HOME;type=pref:;;418 Maple Avenue;York;PA;;
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Russo;Maria;;;
+FN:Maria Russo
+item1.ADR;type=pref:;;55 Lakeview Dr;Harveys Lake;PA;18618;
+item1.X-ABLabel:Lake House
+item2.ADR;type=HOME:;;1907 Orchard Ln\nApt 2;Lancaster;PA;17601-4123;
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Russo;Tony;;;
+FN:Tony Russo
+item1.ADR;type=HOME;type=pref:;;1907 Orchard Lane, Apt 2;Lancaster;PA;17601;
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Hart;Sue;;;
+FN:Sue Hart
+item1.ADR;type=WORK;type=pref:;;9 Office Park;York;PA;17402;
+END:VCARD

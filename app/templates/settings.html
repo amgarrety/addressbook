@@ -85,6 +85,11 @@
     <a class="btn" href="/settings/backup">{{ ui.icon('download', 'i-sm') }}Download backup</a>
     <a class="btn" href="/export/all.csv">{{ ui.icon('download', 'i-sm') }}Export spreadsheet</a>
     <a class="btn" href="/import">Import contacts</a>
+    {% if dupes %}<a class="btn" href="/duplicates">{{ ui.icon('households', 'i-sm') }}Review {{ dupes }} possible duplicate{{ 's' if dupes != 1 }}</a>{% endif %}
+    {% if import_count %}
+    <form method="post" action="/import-undo" onsubmit="return confirm('Remove the {{ import_count }} people added by the last import, and the households it created?')">
+      <button class="btn btn-quiet danger">{{ ui.icon('restore', 'i-sm') }}Undo last import ({{ import_count }} people)</button></form>
+    {% endif %}
   </div>
 </section>
 

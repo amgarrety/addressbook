@@ -92,6 +92,13 @@ def parse_vcf(text: str) -> list[dict]:
             for d in cur["dates"]:
                 if d.get("group") and labels.get(d["group"]):
                     d["label"] = labels[d["group"]]
+            for a in cur["addresses"]:
+                label = labels.get(a.get("group") or "", "")
+                if label:
+                    a["label"] = label
+                    low = label.lower()
+                    if not a["kind"]:
+                        a["kind"] = "home" if "home" in low else "work" if "work" in low else "other"
             contacts.append(cur)
             cur = None
             continue
@@ -123,10 +130,11 @@ def parse_vcf(text: str) -> list[dict]:
             line2 = " ".join(street_lines[1:] + ([a[1].strip()] if a[1].strip() else []))
             if a[0].strip() and not line1:
                 line1 = f"PO Box {a[0].strip()}" if a[0].strip().isdigit() else a[0].strip()
+            kind = "home" if "HOME" in types else "work" if "WORK" in types else "other" if "OTHER" in types else ""
             cur["addresses"].append({
                 "line1": line1, "line2": line2, "city": a[3].strip(), "state": a[4].strip(),
                 "postal_code": a[5].strip(), "country": a[6].strip(),
-                "home": "HOME" in types, "pref": "PREF" in types})
+                "kind": kind, "pref": "PREF" in types, "group": group})
         elif name == "BDAY":
             cur["bday"] = _date(value)
         elif name == "ANNIVERSARY":
@@ -219,12 +227,12 @@ def parse_csv(text: str) -> list[dict]:
                 "line1": lines[0] if lines else (f"PO Box {get('pobox')}" if get("pobox") else ""),
                 "line2": " ".join(lines[1:] + ([get("line2")] if get("line2") else [])),
                 "city": get("city"), "state": get("state"), "postal_code": get("postal_code"),
-                "country": get("country"), "home": True, "pref": True})
+                "country": get("country"), "kind": "home", "pref": True})
         elif get("formatted"):
             p = parse_address(get("formatted"))
             if p.get("line1"):
                 c["addresses"].append({k: p.get(k, "") for k in ("line1", "line2", "city", "state", "postal_code")}
-                                      | {"country": p.get("country", ""), "home": True, "pref": True})
+                                      | {"country": p.get("country", ""), "kind": "home", "pref": True})
         if get("birthday"):
             c["bday"] = _csv_date(get("birthday"))
         if get("anniversary"):
@@ -244,16 +252,14 @@ def _finish(c: dict) -> dict:
     if not (c.get("first") or c.get("last")) and c.get("fn") and not c.get("org"):
         parts = c["fn"].split()
         c["first"], c["last"] = (parts[0], " ".join(parts[1:])) if parts else ("", "")
-    addrs = c.get("addresses") or []
-    addr = None
-    if addrs:
-        addr = sorted(addrs, key=lambda a: (not a.get("pref"), not a.get("home"), not a.get("line1")))[0]
-        addr = {k: (addr.get(k) or "").strip() for k in ("line1", "line2", "city", "state", "postal_code", "country")}
-        if addr["line1"].isupper() or addr["city"].isupper():
-            for k in ("line1", "line2", "city"):
-                addr[k] = nice_case(addr[k])
-        if not addr["line1"]:
-            addr = None
+    addresses = []
+    for a in c.get("addresses") or []:
+        clean = _clean_address(a)
+        if clean and not any(address_key(clean) == address_key(x) for x in addresses):
+            addresses.append(clean)
+    rank = {"home": 0, "": 1, "other": 2, "work": 3}
+    addresses.sort(key=lambda a: (rank.get(a["kind"], 2), not a.get("pref")))
+    addr = addresses[0] if addresses else None
     emails = sorted(c.get("emails") or [], key=lambda e: not e[1])
     phones = sorted(c.get("phones") or [], key=lambda p: not p[1])
     anniversary = next((d["date"] for d in c.get("dates", []) if "anniv" in (d.get("label") or "").lower()), None)
@@ -265,7 +271,26 @@ def _finish(c: dict) -> dict:
         "bday": list(c["bday"]) if c.get("bday") else None,
         "anniversary": list(anniversary) if anniversary else None,
         "address": addr,
+        "addresses": addresses,
+        "emails": [e[0] for e in emails], "phones": [p[0] for p in phones],
     }
+
+
+def _clean_address(a: dict) -> dict | None:
+    out = {k: (a.get(k) or "").strip() for k in ("line1", "line2", "city", "state", "postal_code", "country")}
+    # A unit written on the first street line ("Apt 4B" then "22 Harbor View Dr"): put the street first
+    if out["line2"] and not re.match(r"^\s*\d", out["line1"]) and re.match(r"^\s*\d", out["line2"]):
+        out["line1"], out["line2"] = out["line2"], out["line1"]
+    if out["line1"].isupper() or out["city"].isupper():
+        for k in ("line1", "line2", "city"):
+            out[k] = nice_case(out[k])
+    if not out["line1"]:
+        return None
+    kind = a.get("kind") or ""
+    out["kind"] = kind
+    out["pref"] = bool(a.get("pref"))
+    out["label"] = a.get("label") or {"home": "Home", "work": "Work", "other": "Other"}.get(kind, "Address")
+    return out
 
 
 def parse_file(filename: str, data: bytes) -> list[dict]:
@@ -278,14 +303,63 @@ def parse_file(filename: str, data: bytes) -> list[dict]:
         except UnicodeDecodeError:
             continue
     if "BEGIN:VCARD" in text.upper()[:5000] or filename.lower().endswith((".vcf", ".vcard")):
-        return parse_vcf(text)
-    return parse_csv(text)
+        return merge_duplicates(parse_vcf(text))
+    return merge_duplicates(parse_csv(text))
+
+
+def _street_core(line1: str) -> str:
+    """'418 Maple Avenue, Apt 2' -> '418 MAPLE AVE' (units dropped, suffixes and directions standardised)."""
+    s = re.sub(r"[\s,]+((apt|apartment|unit|ste|suite|fl|floor|lot|rm|room)\b.*|#\s*\w+.*)$", "", line1 or "", flags=re.I)
+    return normalize(s)
 
 
 def address_key(a: dict | None) -> str | None:
     if not a or not a.get("line1"):
         return None
-    return f"{normalize(a['line1'])}|{(a.get('postal_code') or '')[:5] or (a.get('city') or '').upper()}"
+    return f"{_street_core(a['line1'])}|{(a.get('postal_code') or '')[:5] or (a.get('city') or '').upper()}"
+
+
+def same_address(a: dict | None, b: dict | None) -> bool:
+    """Same street line, and the same ZIP when both have one; otherwise the same city when both have one."""
+    if not a or not b or not a.get("line1") or not b.get("line1"):
+        return False
+    if _street_core(a["line1"]) != _street_core(b["line1"]):
+        return False
+    za, zb = (a.get("postal_code") or "")[:5], (b.get("postal_code") or "")[:5]
+    if za and zb:
+        return za == zb
+    ca, cb = (a.get("city") or "").strip().upper(), (b.get("city") or "").strip().upper()
+    return not ca or not cb or ca == cb
+
+
+def merge_duplicates(contacts: list[dict]) -> list[dict]:
+    """Cards for the same person (same first and last name, e.g. from iCloud and Google accounts both
+    in All Contacts) become one contact with everything from both."""
+    merged: dict[str, dict] = {}
+    out = []
+    for c in contacts:
+        key = f"{c['first'].lower()}|{c['last'].lower()}" if c["first"] and c["last"] else None
+        if key is None or key not in merged:
+            c["cards"] = 1
+            out.append(c)
+            if key:
+                merged[key] = c
+            continue
+        m = merged[key]
+        m["cards"] += 1
+        for f in ("middle", "nickname", "org", "email", "phone"):
+            m[f] = m[f] or c[f]
+        m["bday"] = m["bday"] or c["bday"]
+        m["anniversary"] = m["anniversary"] or c["anniversary"]
+        m["emails"] = m["emails"] + [e for e in c["emails"] if e not in m["emails"]]
+        m["phones"] = m["phones"] + [p for p in c["phones"] if p not in m["phones"]]
+        for a in c["addresses"]:
+            if not any(same_address(a, x) for x in m["addresses"]):
+                m["addresses"].append(a)
+        rank = {"home": 0, "": 1, "other": 2, "work": 3}
+        m["addresses"].sort(key=lambda a: (rank.get(a["kind"], 2), not a.get("pref")))
+        m["address"] = m["addresses"][0] if m["addresses"] else None
+    return out
 
 
 def display_name(p: dict) -> str:
@@ -307,31 +381,38 @@ def propose(db, contacts: list[dict]) -> list[dict]:
     existing_people = {(r["first_name"] or "").lower() + "|" + (r["last_name"] or "").lower()
                        for r in db.execute("SELECT first_name, last_name FROM members")}
     existing_emails = {(r["email"] or "").lower() for r in db.execute("SELECT email FROM members WHERE email IS NOT NULL")}
-    existing_addr = {}
-    for r in db.execute("""SELECT a.*, h.name AS hname FROM addresses a JOIN households h ON h.id = a.household_id
-                           WHERE a.is_current = 1 AND h.archived = 0"""):
-        k = address_key(dict(r))
-        if k:
-            existing_addr[k] = (r["household_id"], r["hname"])
+    existing = [dict(r) for r in db.execute(
+        """SELECT a.*, h.name AS hname FROM addresses a JOIN households h ON h.id = a.household_id
+           WHERE a.is_current = 1 AND h.archived = 0""")]
 
-    households: dict[str, dict] = {}
-    for i, p in enumerate(contacts):
+    groups: list[dict] = []
+    for p in contacts:
         p["business"] = not (p["first"] or p["last"])
         p["dup"] = (f"{p['first'].lower()}|{p['last'].lower()}" in existing_people and bool(p["first"])) or \
-                   (bool(p["email"]) and p["email"].lower() in existing_emails)
-        key = address_key(p["address"]) or f"solo-{i}"
-        h = households.setdefault(key, {"key": key, "address": p["address"], "people": []})
-        h["people"].append(p)
+                   any(e.lower() in existing_emails for e in p.get("emails") or [p["email"]] if e)
+        target = next((g for g in groups if p["address"] and same_address(g["address"], p["address"])), None)
+        if target is None:
+            target = {"address": p["address"], "people": []}
+            groups.append(target)
+        target["people"].append(p)
+
     out = []
-    for h in households.values():
-        people = h["people"]
+    for g in groups:
+        people = g["people"]
         lasts = [p["last"] for p in people if p["last"]]
         common = max(set(lasts), key=lasts.count) if lasts else ""
-        h["name"] = propose_name(people)
-        h["mailing_name"] = f"The {common} Family" if common and len(people) > 1 and lasts.count(common) > 1 else ""
-        match = existing_addr.get(h["key"])
-        h["existing_id"], h["existing_name"] = (match if match else (None, None))
-        out.append(h)
+        g["name"] = propose_name(people)
+        g["mailing_name"] = f"The {common} Family" if common and len(people) > 1 and lasts.count(common) > 1 else ""
+        match = next((e for e in existing if same_address(e, g["address"])), None)
+        g["existing_id"], g["existing_name"] = (match["household_id"], match["hname"]) if match else (None, None)
+        # Every distinct address on these cards, so a wrong pick can be corrected on the selection screen
+        options = []
+        for p in people:
+            for a in p.get("addresses") or []:
+                if not any(same_address(a, o) for o in options):
+                    options.append(dict(a, who=p["first"] or p["org"]))
+        g["address_options"] = options
+        out.append(g)
     out.sort(key=lambda h: h["name"].lower())
     return out
 

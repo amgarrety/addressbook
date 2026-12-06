@@ -156,6 +156,8 @@ def get_db():
 
 # Columns added after the first release. Each is added once if missing.
 MIGRATIONS = {
+    "households": {"import_id": "TEXT"},   # which contacts import created it, for Undo
+    "members": {"import_id": "TEXT"},
     "street_states": {
         "total": "INTEGER",          # counties in the state; less than `counties` done means partly loaded
     },

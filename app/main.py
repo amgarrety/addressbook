@@ -20,7 +20,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import addrcheck, addrparse, check, importer, logic, notify, ocr, streets, usps
 from .auth import check_password, ensure_initial_user, get_secret, hash_password, throttle
-from .db import DB_PATH, get_db, init_db
+from .db import DB_PATH, get_db, init_db, meta_get, meta_set
 from .ics import FEEDS, build_calendar
 
 logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(levelname)s:     %(name)s: %(message)s")
@@ -419,11 +419,38 @@ async def member_move(request: Request, mid: int):
 
 
 @app.post("/members/{mid}/delete")
-def member_delete(request: Request, mid: int):
+async def member_delete(request: Request, mid: int):
+    form = await request.form()
     with get_db() as db:
         m = one(db, "SELECT * FROM members WHERE id=?", mid)
         db.execute("DELETE FROM members WHERE id=?", (mid,))
-    return go(f"/households/{m['household_id']}", request, f"Deleted {m['first_name']}.")
+        emptied = form.get("delete_empty") == "1" and not db.execute(
+            "SELECT 1 FROM members WHERE household_id=?", (m["household_id"],)).fetchone()
+        if emptied:
+            db.execute("DELETE FROM households WHERE id=?", (m["household_id"],))
+    back = form.get("next")
+    dest = safe_next(back) if back else f"/households/{m['household_id']}"
+    return go(dest, request, f"Deleted {m['first_name']}" + (" and their now-empty household." if emptied else "."))
+
+
+@app.get("/duplicates", response_class=HTMLResponse)
+def duplicates(request: Request):
+    """People who appear more than once (same first and last name), to clean up after an import."""
+    with get_db() as db:
+        rows = db.execute(
+            """SELECT m.*, h.name AS hname, h.archived AS harchived,
+                      (SELECT COUNT(*) FROM members x WHERE x.household_id = m.household_id) AS hsize,
+                      a.line1, a.city, a.state
+               FROM members m JOIN households h ON h.id = m.household_id
+               LEFT JOIN addresses a ON a.household_id = h.id AND a.is_current = 1
+               WHERE m.kind = 'person' AND (LOWER(m.first_name), LOWER(COALESCE(m.last_name, ''))) IN (
+                   SELECT LOWER(first_name), LOWER(COALESCE(last_name, '')) FROM members WHERE kind = 'person'
+                   GROUP BY 1, 2 HAVING COUNT(*) > 1)
+               ORDER BY LOWER(m.last_name), LOWER(m.first_name), m.id""").fetchall()
+    groups: dict[str, list] = {}
+    for r in rows:
+        groups.setdefault(f"{r['first_name']} {r['last_name'] or ''}".strip(), []).append(r)
+    return render(request, "duplicates.html", groups=groups)
 
 
 # ---------- addresses ----------
@@ -653,12 +680,13 @@ async def import_commit(request: Request, token: str):
             if hid:
                 n_merged += 1
             else:
-                name = h["name"] if len(chosen) == len(h["people"]) else \
-                    importer.propose_name(chosen)
-                hid = db.execute("INSERT INTO households(name, mailing_name) VALUES (?, ?)",
-                                 (name, (h["mailing_name"] or None) if len(chosen) > 1 else None)).lastrowid
+                name = h["name"] if len(chosen) == len(h["people"]) else importer.propose_name(chosen)
+                hid = db.execute("INSERT INTO households(name, mailing_name, import_id) VALUES (?, ?, ?)",
+                                 (name, (h["mailing_name"] or None) if len(chosen) > 1 else None, token)).lastrowid
                 n_new += 1
-                a = h.get("address")
+                options = h.get("address_options") or []
+                pick = form.get(f"addr-{hi}", "0")
+                a = options[int(pick)] if pick.isdigit() and int(pick) < len(options) else None
                 if a and a.get("line1"):
                     aid = db.execute("""INSERT INTO addresses(household_id, line1, line2, city, state, postal_code,
                                         country, is_current, start_date) VALUES (?,?,?,?,?,?,?,1,?)""",
@@ -670,9 +698,10 @@ async def import_commit(request: Request, token: str):
             for p in chosen:
                 b = p.get("bday") or [None, None, None]
                 db.execute("""INSERT INTO members(household_id, kind, first_name, middle_name, last_name, nickname,
-                              email, phone, birth_month, birth_day, birth_year) VALUES (?, 'person', ?,?,?,?,?,?,?,?,?)""",
+                              email, phone, birth_month, birth_day, birth_year, import_id)
+                              VALUES (?, 'person', ?,?,?,?,?,?,?,?,?,?)""",
                            (hid, p["first"] or p["org"] or "Unknown", p["middle"] or None, p["last"] or None,
-                            p["nickname"] or None, p["email"] or None, p["phone"] or None, b[0], b[1], b[2]))
+                            p["nickname"] or None, p["email"] or None, p["phone"] or None, b[0], b[1], b[2], token))
                 n_people += 1
                 if p.get("anniversary"):
                     anniversaries.add(tuple(p["anniversary"]))
@@ -684,6 +713,8 @@ async def import_commit(request: Request, token: str):
             for gid in group_ids:
                 db.execute("INSERT OR IGNORE INTO group_members VALUES (?, ?)", (gid, hid))
         db.execute("DELETE FROM import_batches WHERE id = ?", (token,))
+        if n_people:
+            meta_set(db, "last_import", token)
     if not n_people:
         return go("/households", request, "Nothing was selected, so nothing was imported.")
     parts = [f"Imported {n_people} {'person' if n_people == 1 else 'people'}"]
@@ -691,7 +722,22 @@ async def import_commit(request: Request, token: str):
         parts.append(f"{n_new} new household{'s' if n_new != 1 else ''}")
     if n_merged:
         parts.append(f"{n_merged} added to existing household{'s' if n_merged != 1 else ''}")
-    return go("/households", request, ", ".join(parts) + ". Addresses are being checked in the background.")
+    return go("/households", request, ", ".join(parts) + ". Addresses are being checked in the background. "
+              "If it doesn't look right, use Undo last import in Settings.")
+
+
+@app.post("/import-undo")
+def import_undo(request: Request):
+    """Remove everyone the last import added: its new households, and people it added to existing ones."""
+    with get_db() as db:
+        token = meta_get(db, "last_import")
+        if not token:
+            return go("/settings", request, "There's no import to undo.", error=True)
+        people = db.execute("SELECT COUNT(*) FROM members WHERE import_id = ?", (token,)).fetchone()[0]
+        db.execute("DELETE FROM members WHERE import_id = ?", (token,))
+        households = db.execute("DELETE FROM households WHERE import_id = ?", (token,)).rowcount
+        meta_set(db, "last_import", "")
+    return go("/households", request, f"Undid the last import: removed {people} people and {households} households.")
 
 
 # ---------- groups ----------
@@ -916,10 +962,15 @@ def calendar_feed(token: str = "", only: str = ""):
 def settings_page(request: Request):
     with get_db() as db:
         users = db.execute("SELECT id, username, created_at FROM users ORDER BY username").fetchall()
+        dupes = db.execute("""SELECT COUNT(*) FROM (SELECT 1 FROM members WHERE kind = 'person'
+                              GROUP BY LOWER(first_name), LOWER(COALESCE(last_name, '')) HAVING COUNT(*) > 1)""").fetchone()[0]
         status_counts = dict(db.execute("""SELECT COALESCE(usps_status, 'unchecked'), COUNT(*) FROM addresses
                                            WHERE is_current = 1 GROUP BY 1""").fetchall())
+        last_import = meta_get(db, "last_import")
+        import_count = db.execute("SELECT COUNT(*) FROM members WHERE import_id = ?", (last_import,)).fetchone()[0] \
+            if last_import else 0
     base_url = BASE_URL or str(request.base_url).rstrip("/")
-    return render(request, "settings.html", users=users, base_url=base_url,
+    return render(request, "settings.html", users=users, base_url=base_url, import_count=import_count, dupes=dupes,
                   street_counties=streets.stored_counties(),
                   usps_on=usps.configured(), usps_queued=usps.queued_count(), usps_used=usps.limiter.used(),
                   usps_limit=usps.HOURLY_LIMIT, status_counts=status_counts)

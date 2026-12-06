@@ -17,7 +17,7 @@ emily, dan, lisa, pizza, june = apple
 assert (emily["first"], emily["last"], emily["middle"], emily["nickname"]) == ("Emily", "Carter", "Rose", "Em")
 assert emily["bday"] == [12, 9, 1986] and emily["anniversary"] == [6, 21, 2012]
 assert emily["email"] == "emily@example.com" and emily["phone"] == "(717) 555-0143"
-assert emily["address"] == {"line1": "418 Maple Ave", "line2": "", "city": "York", "state": "PA", "postal_code": "17403", "country": "United States"}
+assert {k: emily["address"][k] for k in ("line1", "line2", "city", "state", "postal_code", "country", "label")} == {"line1": "418 Maple Ave", "line2": "", "city": "York", "state": "PA", "postal_code": "17403", "country": "United States", "label": "Home"}
 assert dan["bday"] == [3, 14, None], dan["bday"]                 # Apple's 1604 = no year
 assert lisa["address"]["line1"] == "22 Harbor View Dr" and lisa["address"]["line2"] == "Apt 4B"
 assert pizza["org"] == "Joe's Pizza" and not pizza["first"]
@@ -80,3 +80,59 @@ assert "Imported 2 people, 1 new household" in r.text
 r = c.post("/import", files={"file": ("x.txt", b"hello world", "text/plain")})
 assert "No contacts found" in r.text
 print("IMPORT TESTS PASS")
+
+# --- Mac Contacts export problems: duplicate cards, work address first, missing ZIP, ZIP+4, unit spellings ---
+mac = importer.parse_file("mac.vcf", read("mac_tricky.vcf"))
+by = {importer.display_name(p): p for p in mac}
+assert len(mac) == 5 and by["Emily Carter"]["cards"] == 2, [importer.display_name(p) for p in mac]
+em = by["Emily Carter"]
+assert em["address"]["line1"] == "418 Maple Ave", "home address beats a preferred work address"
+assert em["phone"] == "(717) 555-0143" and em["email"] == "emily@example.com", "combined cards keep both"
+assert [a["label"] for a in em["addresses"]] == ["Home", "Work"]
+assert by["Maria Russo"]["address"]["line1"] == "1907 Orchard Ln" and by["Maria Russo"]["address"]["line2"] == "Apt 2"
+assert [a["label"] for a in by["Maria Russo"]["addresses"]] == ["Home", "Lake House"]
+assert by["Sue Hart"]["address"]["label"] == "Work", "a work address is still used when it's the only one"
+with get_db() as db:
+    db.execute("DELETE FROM members"); db.execute("DELETE FROM households")
+    prop = importer.propose(db, mac)
+groups = {h["name"]: h for h in prop}
+print("mac proposal:", list(groups))
+assert "Carter, Emily & Dan" in groups, "418 Maple Ave 17403 and 418 Maple Avenue (no ZIP) York are one household"
+assert "Russo, Maria & Tony" in groups, "Orchard Ln Apt 2, 17601-4123 and Orchard Lane, Apt 2, 17601 are one household"
+assert len(groups["Carter, Emily & Dan"]["address_options"]) == 2      # home + Emily's work
+# Import, choosing Emily's work address for the Carters, then undo
+r = c.post("/import", files={"file": ("mac.vcf", read("mac_tricky.vcf"), "text/vcard")}); tok = r.url.path.rsplit("/", 1)[-1]
+assert "2 cards combined" in r.text and 'name="addr-' in r.text
+with get_db() as db: b = importer.load_batch(db, tok)
+ci = next(i for i, h in enumerate(b) if h["name"] == "Carter, Emily & Dan")
+work = next(i for i, o in enumerate(b[ci]["address_options"]) if o["label"] == "Work")
+picks = [f"{i}-{j}" for i, h in enumerate(b) for j in range(len(h["people"]))]
+r = c.post(f"/import/{tok}", data={"p": picks, f"addr-{ci}": str(work)})
+assert "Imported 5 people, 3 new households" in r.text, re.findall(r'role="status">.*?</div>', r.text)
+with get_db() as db:
+    h = db.execute("SELECT * FROM households WHERE name='Carter, Emily & Dan'").fetchone()
+    assert db.execute("SELECT line1 FROM addresses WHERE household_id=?", (h["id"],)).fetchone()[0] == "100 E Market St"
+assert "Undo last import (5 people)" in c.get("/settings").text
+r = c.post("/import-undo")
+assert "removed 5 people and 3 households" in r.text, re.findall(r'role="status">.*?</div>', r.text)
+with get_db() as db:
+    assert db.execute("SELECT COUNT(*) FROM members").fetchone()[0] == 0
+print("MAC EXPORT FIXES PASS")
+
+# Duplicates page: two copies of Tony Russo, one alone in its household
+c.post("/households/new", data={"name": "Russo, Tony & Maria", "line1": "1907 Orchard Ln", "postal_code": "17601"})
+with get_db() as db:
+    h1 = db.execute("SELECT id FROM households WHERE name='Russo, Tony & Maria'").fetchone()[0]
+c.post(f"/households/{h1}/members/new", data={"kind": "person", "first_name": "Tony", "last_name": "Russo"})
+c.post(f"/households/{h1}/members/new", data={"kind": "person", "first_name": "Maria", "last_name": "Russo"})
+c.post("/households/new", data={"name": "Russo, Tony"})
+with get_db() as db: h2 = db.execute("SELECT id FROM households WHERE name='Russo, Tony'").fetchone()[0]
+c.post(f"/households/{h2}/members/new", data={"kind": "person", "first_name": "Tony", "last_name": "russo"})
+assert "Review 1 possible duplicate" in c.get("/settings").text
+page = c.get("/duplicates").text
+assert page.count('action="/members/') == 2
+with get_db() as db: dup = db.execute("SELECT id FROM members WHERE household_id=?", (h2,)).fetchone()[0]
+r = c.post(f"/members/{dup}/delete", data={"next": "/duplicates", "delete_empty": "1"})
+assert "now-empty household" in r.text and "No duplicates found" in r.text
+with get_db() as db: assert not db.execute("SELECT 1 FROM households WHERE id=?", (h2,)).fetchone()
+print("DUPLICATES PAGE PASS")
