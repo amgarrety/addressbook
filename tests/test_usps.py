@@ -31,6 +31,8 @@ def handler(req):
         return httpx.Response(200, json={"address": a, "additionalInfo": {"DPVConfirmation": hit["DPV"]}})
     return httpx.Response(500)
 usps._client = lambda: httpx.Client(transport=httpx.MockTransport(handler))
+from app import streets  # no real Census downloads in tests
+streets._client = lambda: httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(503)))
 
 c = TestClient(main.app)
 c.post("/login", data={"username": "t", "password": "tttttttttt"})

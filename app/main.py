@@ -4,11 +4,9 @@ import io
 import json
 import logging
 import os
-import re
 import sqlite3
 import sys
 import tempfile
-import threading
 from contextlib import asynccontextmanager
 from datetime import date
 from urllib.parse import quote, urlparse
@@ -796,46 +794,14 @@ def calendar_feed(token: str = "", only: str = ""):
 def settings_page(request: Request):
     with get_db() as db:
         users = db.execute("SELECT id, username, created_at FROM users ORDER BY username").fetchall()
-        loaded = db.execute("SELECT * FROM street_states ORDER BY state").fetchall()
         status_counts = dict(db.execute("""SELECT COALESCE(usps_status, 'unchecked'), COUNT(*) FROM addresses
                                            WHERE is_current = 1 GROUP BY 1""").fetchall())
     base_url = BASE_URL or str(request.base_url).rstrip("/")
-    return render(request, "settings.html", users=users, base_url=base_url, loaded=loaded,
-                  streets_progress=streets.progress_message(), streets_running=_streets_thread_alive(),
-                  streets_step=streets.progress_numbers(),
+    return render(request, "settings.html", users=users, base_url=base_url,
+                  street_counties=streets.stored_counties(),
                   usps_on=usps.configured(), usps_queued=usps.queued_count(), usps_used=usps.limiter.used(),
                   usps_limit=usps.HOURLY_LIMIT, status_counts=status_counts)
 
-
-_streets_thread: threading.Thread | None = None
-
-
-def _streets_thread_alive() -> bool:
-    return _streets_thread is not None and _streets_thread.is_alive()
-
-
-@app.post("/settings/streets")
-async def streets_download(request: Request):
-    global _streets_thread
-    form = await request.form()
-    states = [s.strip().upper() for s in re.split(r"[,\s]+", str(form.get("states", ""))) if s.strip()]
-    bad = [s for s in states if s not in streets.STATE_FIPS]
-    if not states or bad:
-        return go("/settings", request, f"Use two-letter state codes, like PA, MD{'. Not recognized: ' + ', '.join(bad) if bad else ''}.", error=True)
-    if _streets_thread_alive():
-        return go("/settings", request, "A street download is already running.", error=True)
-    _streets_thread = threading.Thread(target=streets.load_states_job, args=(states,), daemon=True)
-    _streets_thread.start()
-    return go("/settings#streets", request, f"Downloading street data for {', '.join(states)}. Progress is in Street data for scanning.")
-
-
-@app.post("/settings/streets/{state}/delete")
-def streets_delete(request: Request, state: str):
-    with get_db() as db:
-        db.execute("DELETE FROM streets WHERE state = ?", (state.upper(),))
-        db.execute("DELETE FROM street_states WHERE state = ?", (state.upper(),))
-        db.execute("DELETE FROM street_counties WHERE state = ?", (state.upper(),))
-    return go("/settings", request, f"Removed street data for {state.upper()}.")
 
 
 @app.post("/settings/usps/check-all")

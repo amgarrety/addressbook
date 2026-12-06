@@ -1,4 +1,4 @@
-"""Usage: python -m app.cli adduser <name> | passwd <name> | deluser <name> | streets <ST> [<ST> ...]"""
+"""Usage: python -m app.cli adduser <name> | passwd <name> | deluser <name>"""
 import getpass
 import sys
 
@@ -7,12 +7,6 @@ from .db import get_db, init_db
 
 
 def main():
-    if len(sys.argv) >= 3 and sys.argv[1] == "streets":
-        from .streets import load_state
-        init_db()
-        for st in sys.argv[2:]:
-            print(load_state(st, progress=print))
-        return
     if len(sys.argv) != 3 or sys.argv[1] not in ("adduser", "passwd", "deluser"):
         sys.exit(__doc__)
     cmd, name = sys.argv[1], sys.argv[2].strip().lower()

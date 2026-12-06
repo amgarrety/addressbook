@@ -18,6 +18,9 @@ def enrich(parsed: dict) -> dict:
             out["line1"] = street["line1"]
         elif street["status"] == "match":
             out["line1"] = street["line1"]
+        elif street["status"] == "unavailable":
+            notes.append({"kind": "warn", "text": "Couldn't fetch this area's street list from the Census Bureau "
+                                                  "just now, so the street name wasn't checked."})
         elif street["status"] in ("unsure", "unknown"):
             notes.append({"kind": "warn", "text": "That street doesn't match one in this ZIP."
                           + (" Tap a suggestion if one is right." if street.get("suggestions") else "")})

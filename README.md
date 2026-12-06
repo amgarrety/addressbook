@@ -21,7 +21,7 @@ A small self-hosted address book for a household's shared contacts: card lists, 
   - *Paste an address* splits a copied block of text (from Live Text, a text or an email) into street, unit, city, state and ZIP. It uses `usaddress`, which runs offline.
   - *iPhone Shortcut* uses the phone's own text recognition (the Live Text engine), then opens the app with the address filled in. Setup steps are under Settings. The text is passed after `#` in the link, so it never reaches the server or Cloudflare logs.
   - If the scan finds a name line, it also fills in the household name ("Okafor") and envelope name ("The Okafor Family") when those are still empty.
-- **Street-name correction.** Scanned or pasted street names are checked against the real streets in that ZIP. The street list comes from Census Bureau TIGER/Line address-range files, downloaded per state under Settings and stored on your server. It fixes misreadings like "Orchnrd Ln" → "Orchard Ln" and offers choices when it isn't sure. It can't fix a misread house number.
+- **Street-name correction.** Scanned or pasted street names are checked against the real streets in that ZIP. The first scan in a county fetches that county's street list (a Census Bureau TIGER/Line address-range file) and stores it; a one-time ZIP-to-county table tells it which county. Only public county files are requested, never your addresses. It fixes misreadings like "Orchnrd Ln" → "Orchard Ln" and offers choices when it isn't sure. It can't fix a misread house number.
 - **USPS checking.** With USPS API credentials set, scans are confirmed with USPS and filled in with the post office's standard form and ZIP+4. Saved addresses are checked in the background, and you approve or dismiss each suggested change. USPS gives new apps 60 lookups an hour, so the background checker stays under 48 an hour and results are cached. Home lists addresses that need a look.
 - **Dashboard.** Shows the next 45 days and households with no current address.
 - **Other.** Search across names (maiden names included), cities and streets. Multiple users. Database backup download and a full CSV export. Can be installed to the phone home screen (PWA).
@@ -58,7 +58,7 @@ Use **Reminders → Send test notification** to check it. Alerts go out at `NOTI
 
 ## USPS and street data setup
 
-1. **Street data:** Settings → *Street data for scanning* → enter states (`PA, MD`) → *Download street data*. Or from the shell: `docker exec people python -m app.cli streets PA MD`. It downloads one file per county from www2.census.gov and keeps only street names, ZIPs and house-number ranges.
+1. **Street lists:** nothing to set up. They're fetched one county at a time the first time a scan needs them.
 2. **USPS:** sign in at developers.usps.com, add an app, and copy its client ID and secret (the portal may call them Consumer Key and Secret). Put them in `.env` as `USPS_CLIENT_ID` / `USPS_CLIENT_SECRET` and run `docker compose up -d`. Then Settings → *USPS address checking* → *Check all addresses*.
 
 USPS's notice for its address APIs says they're for use with USPS shipping or mailing services. Checking addresses you mail cards to fits that, but read the current terms when you sign up.

@@ -39,23 +39,56 @@ with zipfile.ZipFile(z, "w") as zf:
     zf.writestr("tl_2026_42071_addrfeat.dbf", write_dbf(recs)); zf.writestr("tl_2026_42071_addrfeat.shp", b"")
 county_zip = z.getvalue()
 
-# Fake Census server for load_state()
+# Fake Census server: ZIP-to-county table, TIGER listing, and county files
 import httpx
-def handler(req):
-    u = str(req.url)
+york = io.BytesIO()
+with zipfile.ZipFile(york, "w") as zf:
+    zf.writestr("tl_2026_42133_addrfeat.dbf", write_dbf([
+        dict(FULLNAME="Market St", LFROMHN="1", LTOHN="999", ZIPL="17401"),
+        dict(FULLNAME="Ridge Ave", LFROMHN="1", LTOHN="9", ZIPL="17356")]))
+york_zip = york.getvalue()
+ZIP_INDEX = "OID_ZCTA5_20|GEOID_ZCTA5_20|NAMELSAD_ZCTA5_20|AREALAND_ZCTA5_20|AREAWATER_ZCTA5_20|MTFCC_ZCTA5_20|CLASSFP_ZCTA5_20|FUNCSTAT_ZCTA5_20|OID_COUNTY_20|GEOID_COUNTY_20|NAMELSAD_COUNTY_20\n" + "\n".join([
+    "|||||||1|42071|Lancaster County",                       # county-only rows have no ZCTA
+    "1|17601|ZCTA5 17601|1|0|G6350|B5|S|1|42071|Lancaster County",
+    "2|17602|ZCTA5 17602|1|0|G6350|B5|S|1|42071|Lancaster County",
+    "3|17603|ZCTA5 17603|1|0|G6350|B5|S|1|42071|Lancaster County",
+    "4|17356|ZCTA5 17356|1|0|G6350|B5|S|1|42071|Lancaster County",
+    "5|17356|ZCTA5 17356|1|0|G6350|B5|S|2|42133|York County",   # a ZIP in two counties
+    "6|17401|ZCTA5 17401|1|0|G6350|B5|S|2|42133|York County"])
+REJECT = '<html><head><title>Request Rejected</title></head><body>The requested URL was rejected. Your support ID is: 123</body></html>'
+hits = {}
+mode = {"reject": False}
+def census(req):
+    u = str(req.url); hits[u] = hits.get(u, 0) + 1
+    if mode["reject"] and u.endswith(".zip"):
+        return httpx.Response(200, text=REJECT, headers={"content-type": "text/html; charset=utf-8"})
+    if u == streets.ZIP_INDEX_URL: return httpx.Response(200, text=ZIP_INDEX)
     if u == streets.TIGER_ROOT: return httpx.Response(200, text='<a href="TIGER2025/">x</a><a href="TIGER2026/">x</a>')
     if u.endswith("TIGER2026/ADDRFEAT/") and req.method == "HEAD": return httpx.Response(200)
-    if u.endswith("TIGER2026/ADDRFEAT/"): return httpx.Response(200, text='<a href="tl_2026_42071_addrfeat.zip">a</a> <a href="tl_2026_24005_addrfeat.zip">md</a>')
     if u.endswith("tl_2026_42071_addrfeat.zip"): return httpx.Response(200, content=county_zip)
+    if u.endswith("tl_2026_42133_addrfeat.zip"): return httpx.Response(200, content=york_zip)
     return httpx.Response(404)
+streets._client = lambda: httpx.Client(transport=httpx.MockTransport(census))
 init_db()
-res = streets.load_state("PA", client=httpx.Client(transport=httpx.MockTransport(handler)))
-print("loaded:", res)
-assert res == {"state": "PA", "year": 2026, "counties": 1, "streets": 10}, res
-with get_db() as db:
-    r = db.execute("SELECT * FROM streets WHERE zip='17601' AND norm='ORCHARD LN'").fetchone()
-    assert (r["lo"], r["hi"]) == (1900, 1999), dict(r)
 
+# Blocked by the Census firewall: nothing stored, scan reports 'unavailable', no long waits
+mode["reject"] = True
+r = streets.correct("1907 Orchnrd Ln", "17601")
+assert r["status"] == "unavailable", r
+assert streets.stored_counties() == 0
+mode["reject"] = False
+
+def count(suffix): return sum(v for k, v in hits.items() if k.endswith(suffix))
+r = streets.correct("1907 Orchnrd Ln", "17601")
+assert (r["status"], r["line1"]) == ("corrected", "1907 Orchard Ln"), r
+assert count("tl_2026_42071_addrfeat.zip") == 2 and count("zcta520_county20_natl.txt") == 1  # 1 rejected + 1 ok
+with get_db() as db:
+    row = db.execute("SELECT * FROM streets WHERE zip='17601' AND norm='ORCHARD LN'").fetchone()
+    assert (row["lo"], row["hi"]) == (1900, 1999), dict(row)
+before = dict(hits)
+streets.correct("1907 Orchard Lane", "17601"); streets.correct("12 Marletta Avenue", "17603")
+assert hits == before, "same county: no more downloads"
+print("on-demand fetch, firewall rejection and caching OK")
 CASES = [
  ("1907 Orchnrd Ln", "17601", "corrected", "1907 Orchard Ln"),
  ("1907 Orchard Lane", "17601", "match", "1907 Orchard Ln"),
@@ -67,6 +100,7 @@ CASES = [
  ("3 Ridge", "17356", "unsure", None),
  ("99 Zzyzx Blvd", "17601", "unknown", None),
  ("1907 Orchard Ln", "90210", "no-data", None),
+ ("10 Markt St", "17401", "corrected", "10 Market St"),
  ("PO Box 512", "17601", "skip", None),
 ]
 bad = 0
@@ -78,63 +112,7 @@ for line1, zp, want_status, want_line in CASES:
 assert bad == 0
 print(f"{len(CASES)} street cases pass")
 
-# A filter page served with status 200 instead of the file: retried, then reported clearly
-streets.time.sleep = lambda s: None
-calls = {"n": 0}
-REJECT = '<html><head><title>Request Rejected</title></head><body>The requested URL was rejected. Your support ID is: 123</body></html>'
-def flaky(req):
-    u = str(req.url)
-    if u.endswith("tl_2026_42071_addrfeat.zip"):
-        calls["n"] += 1
-        if calls["n"] < 3: return httpx.Response(200, text=REJECT, headers={"content-type": "text/html"})
-        return httpx.Response(200, content=county_zip)
-    return handler(req)
-r = streets.load_state("PA", client=httpx.Client(transport=httpx.MockTransport(flaky)))
-assert r["streets"] == 10 and calls["n"] == 3, (r, calls)
-def always_reject(req):
-    if str(req.url).endswith(".zip"): return httpx.Response(200, text=REJECT, headers={"content-type": "text/html"})
-    return handler(req)
-try:
-    streets.load_state("PA", client=httpx.Client(transport=httpx.MockTransport(always_reject))); raise SystemExit("should fail")
-except streets.CensusError as e:
-    print("reported:", e)
-    assert "tl_2026_42071_addrfeat.zip" in str(e) and "Request Rejected" in str(e) and "HTTP 200, text/html" in str(e)
-print("retry and error reporting OK")
 
-# Resume: a two-county state where the second county is blocked, then the block lifts
-z2 = io.BytesIO()
-with zipfile.ZipFile(z2, "w") as zf:
-    zf.writestr("tl_2026_42133_addrfeat.dbf", write_dbf([dict(FULLNAME="Market St", LFROMHN="1", LTOHN="999", ZIPL="17401")]))
-york_zip = z2.getvalue()
-blocked = {"on": True, "york_hits": 0, "lanc_hits": 0}
-def two_counties(req):
-    u = str(req.url)
-    if u.endswith("TIGER2026/ADDRFEAT/") and req.method == "GET":
-        return httpx.Response(200, text='tl_2026_42071_addrfeat.zip tl_2026_42133_addrfeat.zip')
-    if u.endswith("tl_2026_42133_addrfeat.zip"):
-        blocked["york_hits"] += 1
-        return httpx.Response(200, text=REJECT, headers={"content-type": "text/html"}) if blocked["on"] else httpx.Response(200, content=york_zip)
-    if u.endswith("tl_2026_42071_addrfeat.zip"):
-        blocked["lanc_hits"] += 1
-    return handler(req)
-with get_db() as db:  # start from nothing for PA
-    db.execute("DELETE FROM streets WHERE state='PA'"); db.execute("DELETE FROM street_counties"); db.execute("DELETE FROM street_states")
-msgs = []
-try:
-    streets.load_state("PA", client=httpx.Client(transport=httpx.MockTransport(two_counties)), progress=msgs.append); raise SystemExit("should fail")
-except streets.CensusError as e:
-    assert "Counties already downloaded are kept" in str(e)
-assert any("asked us to slow down" in m for m in msgs), msgs
-with get_db() as db:
-    st = db.execute("SELECT counties, total, streets FROM street_states WHERE state='PA'").fetchone()
-assert tuple(st) == (1, 2, 10), tuple(st)
-blocked["on"] = False; lancaster_before = blocked["lanc_hits"]
-r = streets.load_state("PA", client=httpx.Client(transport=httpx.MockTransport(two_counties)))
-assert r["streets"] == 11 and blocked["lanc_hits"] == lancaster_before, ("resume should not refetch county 1", r, blocked)
-with get_db() as db:
-    assert tuple(db.execute("SELECT counties, total FROM street_states WHERE state='PA'").fetchone()) == (2, 2)
-assert streets.correct("10 Markt St", "17401")["line1"] == "10 Market St"
-# Downloading a complete state again refreshes it from the start
-r = streets.load_state("PA", client=httpx.Client(transport=httpx.MockTransport(two_counties)))
-assert r["streets"] == 11 and blocked["lanc_hits"] == lancaster_before + 1, blocked
-print("resume and refresh OK")
+# A ZIP in two counties fetches both; the year lookup is cached
+assert count("tl_2026_42133_addrfeat.zip") == 1 and count("/geo/tiger/") == 1, hits
+print("multi-county ZIP and cached year OK")

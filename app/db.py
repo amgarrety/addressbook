@@ -108,8 +108,12 @@ CREATE TABLE IF NOT EXISTS street_states (
     state TEXT PRIMARY KEY,      -- USPS abbreviation
     year INTEGER, counties INTEGER, streets INTEGER, loaded_at TEXT
 );
+CREATE TABLE IF NOT EXISTS zip_counties (
+    zip TEXT NOT NULL, county TEXT NOT NULL,   -- Census ZCTA-to-county relationship, 5-digit county GEOID
+    PRIMARY KEY (zip, county)
+);
 CREATE TABLE IF NOT EXISTS street_counties (
-    file TEXT PRIMARY KEY,       -- TIGER county file already loaded, so a download can resume
+    file TEXT PRIMARY KEY,       -- county GEOID whose street list is stored
     state TEXT NOT NULL, year INTEGER, loaded_at TEXT
 );
 CREATE TABLE IF NOT EXISTS usps_cache (

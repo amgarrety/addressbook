@@ -1,8 +1,9 @@
 """Street-name correction from Census TIGER/Line address ranges, kept on this server.
 
-Loading: for each state, download the county ADDRFEAT files, keep only street name, ZIP and
-house-number range, and store one row per (ZIP, street). Nothing about your contacts is sent out;
-the server only downloads public files.
+Loading: the first time a scan needs a ZIP, look up its county in the Census ZIP-to-county table
+(downloaded once), download that county's ADDRFEAT file, and keep only street name, ZIP and
+house-number range. Later scans in that county use the stored list. Nothing about your contacts
+is sent out: the server downloads public files named by county, never an address.
 
 Matching: given a misread street line and a ZIP, compare it with the real streets in that ZIP,
 allowing for common OCR and handwriting confusions.
@@ -11,7 +12,7 @@ import io
 import logging
 import re
 import struct
-import time
+import threading
 import zipfile
 from datetime import datetime
 from difflib import SequenceMatcher
@@ -91,21 +92,23 @@ def split_number(line1: str):
     return int(m.group(1)), m.group(3)
 
 
-def correct(line1: str, postal_code: str) -> dict:
+def correct(line1: str, postal_code: str, fetch: bool = True) -> dict:
     """Match the street part of line1 against the real streets in that ZIP.
 
     status: 'match' (already a known street), 'corrected' (one clear better spelling),
     'unsure' (several close candidates; see suggestions), 'unknown' (nothing close),
-    'no-data' (this ZIP's state isn't downloaded), 'skip' (no house number + street to check).
+    'no-data' (no streets known for this ZIP), 'unavailable' (couldn't fetch them just now),
+    'skip' (no house number + street to check). The first check in a county fetches its street list.
     """
     zip5 = (postal_code or "")[:5]
     number, street = split_number(line1)
     if not street or not re.fullmatch(r"\d{5}", zip5):
         return {"status": "skip"}
+    status = ensure_zip(zip5) if fetch else "ready"
     with get_db() as db:
         rows = db.execute("SELECT name, norm, lo, hi FROM streets WHERE zip = ?", (zip5,)).fetchall()
     if not rows:
-        return {"status": "no-data"}
+        return {"status": "unavailable" if status == "unavailable" else "no-data"}
     target = normalize(street)
     scored = []
     for r in rows:
@@ -135,7 +138,17 @@ def pretty(name: str) -> str:
     return nice_case(name) if name.isupper() else name
 
 
-# ---------- loading ----------
+# ---------- loading, one county at a time, when a scan needs it ----------
+
+ZIP_INDEX_URL = ("https://www2.census.gov/geo/docs/maps-data/data/rel2020/zcta520/"
+                 "tab20_zcta520_county20_natl.txt")   # ZIP (ZCTA) to county, ~6.5 MB, fetched once
+FIPS_STATE = {v: k for k, v in STATE_FIPS.items()}
+_fetch_lock = threading.Lock()
+
+
+class CensusError(RuntimeError):
+    pass
+
 
 def read_dbf(data: bytes, fields: tuple[str, ...]):
     """Minimal dBase III reader: yields dicts with just the requested character fields."""
@@ -176,157 +189,127 @@ def rows_from_addrfeat(zip_bytes: bytes):
                 yield z5, name, (min(nums) if nums else None), (max(nums) if nums else None)
 
 
-class CensusError(RuntimeError):
-    pass
-
-
-PAUSE_SECONDS = 6                 # between county downloads; the Census firewall blocked ~1 per second
-BLOCK_WAITS = (120, 300, 900)     # after a rejection: wait 2, 5, then 15 minutes before giving up
-
-
-def _rejection(r: httpx.Response) -> tuple[str, str]:
-    ctype = r.headers.get("content-type", "unknown type")
-    detail = f"HTTP {r.status_code}, {ctype}, {len(r.content):,} bytes"
-    snippet = ""
-    if "text" in ctype or "html" in ctype or r.content[:1] == b"<":
-        text = re.sub(r"<[^>]+>", " ", r.text[:2000])
-        snippet = re.sub(r"\s+", " ", text).strip()[:200]
-    return detail, snippet
-
-
-def fetch_zip(client: httpx.Client, url: str, progress=None, waits=BLOCK_WAITS) -> bytes:
-    """Download a county file, checking it really is a zip. Census's firewall answers with an
-    HTML "Request Rejected" page and status 200 when it decides we're going too fast, so the
-    status code alone isn't enough. On a rejection, wait it out rather than hammering."""
-    name = url.rsplit("/", 1)[-1]
-    detail = snippet = ""
-    for attempt, wait in enumerate((*waits, None), 1):
-        try:
-            r = client.get(url)
-        except httpx.HTTPError as e:
-            detail, snippet = f"network error: {e.__class__.__name__}", ""
-        else:
-            if r.status_code == 200 and r.content[:4] == b"PK\x03\x04":
-                return r.content
-            detail, snippet = _rejection(r)
-        log.warning("Census download failed for %s (attempt %d): %s %s", name, attempt, detail, snippet)
-        if wait is None:
-            break
-        if progress:
-            progress(f"The Census site asked us to slow down. Waiting {wait // 60} minutes, then continuing "
-                     f"(attempt {attempt + 1} of {len(waits) + 1}).")
-        time.sleep(wait)
-    raise CensusError(f"Census didn't send {name} ({detail})."
-                      + (f" It said: “{snippet[:160]}”" if snippet else "")
-                      + " Counties already downloaded are kept; download the state again later to continue.")
-
-
-def latest_year(client: httpx.Client) -> int:
-    html = client.get(TIGER_ROOT).text
-    years = sorted({int(y) for y in re.findall(r"TIGER(20\d\d)/", html)}, reverse=True)
-    for y in years:
-        if client.head(f"{TIGER_ROOT}TIGER{y}/ADDRFEAT/").status_code == 200:
-            return y
-    raise RuntimeError("Couldn't find a TIGER release with address ranges.")
-
-
-def _upsert_county(db, state: str, year: int, fname: str, rows: dict, done: int, total: int):
-    """Merge one county into streets (widening number ranges) and record it as done, in one transaction."""
-    db.executemany(
-        """INSERT INTO streets(zip, name, norm, lo, hi, state) VALUES (?,?,?,?,?,?)
-           ON CONFLICT(zip, norm) DO UPDATE SET
-             lo = CASE WHEN excluded.lo IS NULL THEN streets.lo WHEN streets.lo IS NULL THEN excluded.lo
-                       ELSE MIN(streets.lo, excluded.lo) END,
-             hi = CASE WHEN excluded.hi IS NULL THEN streets.hi WHEN streets.hi IS NULL THEN excluded.hi
-                       ELSE MAX(streets.hi, excluded.hi) END""",
-        [(z5, v[0], norm, v[1], v[2], state) for (z5, norm), v in rows.items()])
-    db.execute("INSERT OR REPLACE INTO street_counties(file, state, year, loaded_at) VALUES (?,?,?,?)",
-               (fname, state, year, datetime.now().isoformat(timespec="seconds")))
-    n = db.execute("SELECT COUNT(*) FROM streets WHERE state = ?", (state,)).fetchone()[0]
-    db.execute("""INSERT INTO street_states(state, year, counties, total, streets, loaded_at) VALUES (?,?,?,?,?,?)
-                  ON CONFLICT(state) DO UPDATE SET year=excluded.year, counties=excluded.counties,
-                  total=excluded.total, streets=excluded.streets, loaded_at=excluded.loaded_at""",
-               (state, year, done, total, n, datetime.now().isoformat(timespec="seconds")))
-    return n
-
-
-def load_state(state: str, client: httpx.Client | None = None, progress=None) -> dict:
-    """Download a state's county files, one at a time and slowly. Each finished county is saved
-    straight away, so an interrupted download picks up where it stopped. Downloading a state that
-    is already complete starts it over (a refresh)."""
-    state = state.upper()
-    fips = STATE_FIPS[state]
-    own = client is None
-    client = client or httpx.Client(timeout=120, follow_redirects=True, headers={
+def _client() -> httpx.Client:
+    return httpx.Client(timeout=60, follow_redirects=True, headers={
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) people-address-book/1.0 (self-hosted)",
-        "Accept": "application/zip, application/octet-stream, */*"})
-    try:
-        year = latest_year(client)
-        base = f"{TIGER_ROOT}TIGER{year}/ADDRFEAT/"
-        files = sorted(set(re.findall(rf"tl_{year}_{fips}\d{{3}}_addrfeat\.zip", client.get(base).text)))
-        if not files:
-            raise RuntimeError(f"No county files found for {state} in TIGER{year}.")
-        with get_db() as db:
-            done = {r["file"] for r in db.execute(
-                "SELECT file FROM street_counties WHERE state = ? AND year = ?", (state, year))}
-            if not done or done >= set(files):  # fresh start, or a refresh of a complete state
-                db.execute("DELETE FROM streets WHERE state = ?", (state,))
-                db.execute("DELETE FROM street_counties WHERE state = ?", (state,))
-                db.execute("DELETE FROM street_states WHERE state = ?", (state,))
-                done = set()
-        todo = [f for f in files if f not in done]
-        n = 0
-        for i, f in enumerate(todo):
-            count = len(done) + i + 1
-            if progress:
-                progress(f"{state}: county {count} of {len(files)}")
-            if i:
-                time.sleep(PAUSE_SECONDS)
-            rows: dict[tuple[str, str], list] = {}
-            for z5, name, lo, hi in rows_from_addrfeat(fetch_zip(client, base + f, progress)):
-                key = (z5, normalize(name))
-                cur = rows.get(key)
-                if cur is None:
-                    rows[key] = [name, lo, hi]
-                else:
-                    if lo is not None:
-                        cur[1] = lo if cur[1] is None else min(cur[1], lo)
-                    if hi is not None:
-                        cur[2] = hi if cur[2] is None else max(cur[2], hi)
+        "Accept": "application/zip, text/plain, */*"})
+
+
+def _describe(r: httpx.Response) -> str:
+    ctype = r.headers.get("content-type", "unknown type")
+    text = ""
+    if "text/html" in ctype or r.content[:1] == b"<":
+        text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", r.text[:2000])).strip()[:160]
+    return f"HTTP {r.status_code}, {ctype}, {len(r.content):,} bytes" + (f": {text}" if text else "")
+
+
+def fetch_zip(client: httpx.Client, url: str) -> bytes:
+    """One attempt. The Census firewall answers too-frequent requests with an HTML
+    'Request Rejected' page and status 200, so check for the zip signature."""
+    r = client.get(url)
+    if r.status_code == 200 and r.content[:4] == b"PK\x03\x04":
+        return r.content
+    raise CensusError(f"{url.rsplit('/', 1)[-1]}: {_describe(r)}")
+
+
+def tiger_year(client: httpx.Client) -> int:
+    """Newest TIGER release with address ranges; looked up at most once a month."""
+    with get_db() as db:
+        cached, checked = meta_get(db, "tiger_year"), meta_get(db, "tiger_year_checked")
+    if cached and checked and (datetime.now() - datetime.fromisoformat(checked)).days < 30:
+        return int(cached)
+    html = client.get(TIGER_ROOT).text
+    for y in sorted({int(y) for y in re.findall(r"TIGER(20\d\d)/", html)}, reverse=True):
+        if client.head(f"{TIGER_ROOT}TIGER{y}/ADDRFEAT/").status_code == 200:
             with get_db() as db:
-                n = _upsert_county(db, state, year, f, rows, count, len(files))
-        with get_db() as db:
-            n = db.execute("SELECT COUNT(*) FROM streets WHERE state = ?", (state,)).fetchone()[0]
-        return {"state": state, "year": year, "counties": len(files), "streets": n}
+                meta_set(db, "tiger_year", str(y))
+                meta_set(db, "tiger_year_checked", datetime.now().isoformat(timespec="seconds"))
+            return y
+    raise CensusError("No TIGER release with address ranges was found.")
+
+
+def load_zip_index(client: httpx.Client):
+    """ZIP-to-county table, downloaded once and kept."""
+    with get_db() as db:
+        if meta_get(db, "zip_index_loaded"):
+            return
+    r = client.get(ZIP_INDEX_URL)
+    if r.status_code != 200 or "GEOID_ZCTA5_20" not in r.text[:2000]:
+        raise CensusError(f"ZIP-to-county table: {_describe(r)}")
+    lines = r.text.splitlines()
+    head = lines[0].split("|")
+    zi, ci = head.index("GEOID_ZCTA5_20"), head.index("GEOID_COUNTY_20")
+    pairs = set()
+    for line in lines[1:]:
+        cols = line.split("|")
+        if len(cols) > max(zi, ci) and re.fullmatch(r"\d{5}", cols[zi]) and re.fullmatch(r"\d{5}", cols[ci]):
+            pairs.add((cols[zi], cols[ci]))
+    with get_db() as db:
+        db.execute("DELETE FROM zip_counties")
+        db.executemany("INSERT OR IGNORE INTO zip_counties(zip, county) VALUES (?, ?)", sorted(pairs))
+        meta_set(db, "zip_index_loaded", datetime.now().isoformat(timespec="seconds"))
+    log.info("Loaded ZIP-to-county table: %d pairs", len(pairs))
+
+
+def _store_county(county: str, year: int, rows: dict):
+    state = FIPS_STATE.get(county[:2], county[:2])
+    with get_db() as db:
+        db.executemany(
+            """INSERT INTO streets(zip, name, norm, lo, hi, state) VALUES (?,?,?,?,?,?)
+               ON CONFLICT(zip, norm) DO UPDATE SET
+                 lo = CASE WHEN excluded.lo IS NULL THEN streets.lo WHEN streets.lo IS NULL THEN excluded.lo
+                           ELSE MIN(streets.lo, excluded.lo) END,
+                 hi = CASE WHEN excluded.hi IS NULL THEN streets.hi WHEN streets.hi IS NULL THEN excluded.hi
+                           ELSE MAX(streets.hi, excluded.hi) END""",
+            [(z5, v[0], norm, v[1], v[2], state) for (z5, norm), v in rows.items()])
+        db.execute("INSERT OR REPLACE INTO street_counties(file, state, year, loaded_at) VALUES (?,?,?,?)",
+                   (county, state, year, datetime.now().isoformat(timespec="seconds")))
+
+
+def ensure_zip(zip5: str, client: httpx.Client | None = None) -> str:
+    """Make sure the streets for this ZIP are stored, fetching its county file(s) if needed.
+    Returns 'ready', 'unknown-zip' (not a ZIP the Census maps to a county) or 'unavailable'."""
+    with get_db() as db:
+        if db.execute("SELECT 1 FROM streets WHERE zip = ? LIMIT 1", (zip5,)).fetchone():
+            return "ready"
+    own = client is None
+    client = client or _client()
+    try:
+        with _fetch_lock:
+            load_zip_index(client)
+            with get_db() as db:
+                counties = [r["county"] for r in db.execute(
+                    "SELECT county FROM zip_counties WHERE zip = ? ORDER BY county", (zip5,))]
+                done = {r["file"] for r in db.execute("SELECT file FROM street_counties")}
+            if not counties:
+                return "unknown-zip"
+            year = tiger_year(client)
+            for county in counties:
+                if county in done:
+                    continue
+                rows: dict[tuple[str, str], list] = {}
+                data = fetch_zip(client, f"{TIGER_ROOT}TIGER{year}/ADDRFEAT/tl_{year}_{county}_addrfeat.zip")
+                for z5, name, lo, hi in rows_from_addrfeat(data):
+                    key = (z5, normalize(name))
+                    cur = rows.get(key)
+                    if cur is None:
+                        rows[key] = [name, lo, hi]
+                    else:
+                        if lo is not None:
+                            cur[1] = lo if cur[1] is None else min(cur[1], lo)
+                        if hi is not None:
+                            cur[2] = hi if cur[2] is None else max(cur[2], hi)
+                _store_county(county, year, rows)
+                log.info("Stored streets for county %s (ZIP %s): %d streets", county, zip5, len(rows))
+        return "ready"
+    except (CensusError, httpx.HTTPError, zipfile.BadZipFile, ValueError) as e:
+        log.warning("Couldn't fetch streets for ZIP %s: %s", zip5, e)
+        return "unavailable"
     finally:
         if own:
             client.close()
 
 
-def load_states_job(states: list[str]):
-    """Runs in a background thread; progress goes to the meta table for the Settings page."""
-    def progress(msg):
-        if msg:
-            log.info(msg)
-        with get_db() as db:
-            meta_set(db, "streets_progress", msg)
-    try:
-        progress(f"Starting download for {', '.join(states)}")
-        for st in states:
-            r = load_state(st, progress=progress)
-            log.info("Loaded %s", r)
-        progress("")
-    except Exception as e:  # shown on the Settings page
-        log.exception("street download failed")
-        progress(f"Error: {e}")
-
-
-def progress_numbers():
-    """(done, total) parsed from a 'PA: county 3 of 67' message, else None."""
-    m = re.search(r"county (\d+) of (\d+)", progress_message())
-    return (int(m.group(1)), int(m.group(2))) if m else None
-
-
-def progress_message() -> str:
+def stored_counties() -> int:
     with get_db() as db:
-        return meta_get(db, "streets_progress", "") or ""
+        return db.execute("SELECT COUNT(*) FROM street_counties").fetchone()[0]
