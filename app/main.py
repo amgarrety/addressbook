@@ -256,7 +256,8 @@ async def household_new(request: Request):
                        (hid, val(form, "line1"), val(form, "line2"), val(form, "city"),
                         val(form, "state"), val(form, "postal_code"), val(form, "country") or "USA",
                         date.today().isoformat(), val(form, "notes")))
-            usps.queue(db, db.execute("SELECT last_insert_rowid()").fetchone()[0])
+            usps.queue(db, db.execute("SELECT last_insert_rowid()").fetchone()[0],
+                       force=form.get("usps_pending") == "1")
         for gid in form.getlist("groups"):
             db.execute("INSERT OR IGNORE INTO group_members VALUES (?, ?)", (int(gid), hid))
     return go(f"/households/{hid}", request, "Household added. Add people and pets below.")
@@ -531,7 +532,7 @@ async def address_new(request: Request, hid: int):
         aid = db.execute(f"INSERT INTO addresses(household_id, {', '.join(v)}, is_current, start_date) "
                          f"VALUES (?, {', '.join('?' * len(v))}, ?, ?)",
                          (hid, *v.values(), int(make_current), today)).lastrowid
-        usps.queue(db, aid)
+        usps.queue(db, aid, force=form.get("usps_pending") == "1")
     return go(f"/households/{hid}", request,
               "New address saved; the previous one moved to history." if make_current else "Address saved.")
 
@@ -544,7 +545,7 @@ async def address_edit(request: Request, aid: int):
     with get_db() as db:
         a = one(db, "SELECT * FROM addresses WHERE id=?", aid)
         db.execute(f"UPDATE addresses SET {', '.join(f'{k}=?' for k in v)} WHERE id=?", (*v.values(), aid))
-        usps.queue(db, aid)
+        usps.queue(db, aid, force=form.get("usps_pending") == "1")
         addrcheck.queue(db, aid)
     return go(f"/households/{a['household_id']}", request, "Address updated.")
 

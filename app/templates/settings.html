@@ -81,7 +81,7 @@
     </div>
     <form method="post" action="/settings/usps/auto" class="inline">
       <input type="hidden" name="on" value="{{ 0 if usps_auto else 1 }}">
-      <p class="small muted" style="margin:0">{{ 'New and changed addresses are checked automatically.' if usps_auto else 'Automatic checks are off: new and changed addresses aren’t sent to USPS until you check them.' }}
+      <p class="small muted" style="margin:0">{{ 'New and changed addresses are checked automatically.' if usps_auto else 'Automatic checks are off: new and changed addresses aren’t sent to USPS until you check them. Addresses already waiting, and ones USPS was too busy for when pasted or scanned, are still checked.' }}
         <button class="btn btn-quiet btn-sm">{{ 'Turn off' if usps_auto else 'Turn on' }}</button></p>
     </form>
   {% else %}

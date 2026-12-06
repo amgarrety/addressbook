@@ -122,5 +122,16 @@ assert "Check with USPS" in c.get("/households/1").text
 c.post("/settings/usps/auto", data={"on": "1"})
 c.post("/addresses/1/edit", data={"line1": "1907 Orchard Ln", "city": "Lancaster", "state": "PA", "postal_code": "17601"})
 assert usps.queued_count() == 1
+# With automatic checks off, an address USPS was too busy for still waits its turn, and turning
+# checks off leaves what's already waiting alone
+c.post("/settings/usps/auto", data={"on": "0"})
+assert usps.queued_count() == 1
+c.post("/addresses/1/edit", data={"line1": "1907 Orchard Ln", "city": "Lancaster", "state": "PA", "postal_code": "17601", "usps_pending": "1"})
+c.post("/households/new", data={"name": "Busy, Test", "line1": "9 Elm Rd", "city": "Lancaster", "state": "PA", "postal_code": "17601", "usps_pending": "1"})
+c.post("/households/new", data={"name": "Plain, Test", "line1": "22 Harbor View Dr", "city": "Baltimore", "state": "MD", "postal_code": "21230"})
+with get_db() as db:
+    q = [r[0] for r in db.execute("SELECT line1 FROM addresses WHERE usps_queued=1 ORDER BY id")]
+assert q == ["1907 Orchard Ln", "9 Elm Rd"], q
+c.post("/settings/usps/auto", data={"on": "1"})
 print("stop and auto toggle OK")
 print("USPS TESTS PASS")

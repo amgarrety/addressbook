@@ -29,6 +29,13 @@
     }
     status.classList.toggle("text-warn", !data.found);
     showChecks(form, data);
+    // USPS was busy: ask the server to queue this address on save, even with automatic checks off
+    let pending = form.querySelector('input[name="usps_pending"]');
+    if (!pending) {
+      pending = Object.assign(document.createElement("input"), { type: "hidden", name: "usps_pending" });
+      form.append(pending);
+    }
+    pending.value = data.usps && data.usps.status === "busy" ? "1" : "";
     if (filled[0]) filled[0].scrollIntoView({ behavior: "smooth", block: "center" });
     setTimeout(() => filled.forEach((el) => el.classList.remove("is-filled")), 4000);
   }
