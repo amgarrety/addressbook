@@ -18,9 +18,9 @@ c.post("/groups/new", data={"name":"Christmas Cards"})
 t = date.today() + timedelta(days=3)
 r = c.post("/households/new", data={"name":"Smith, John & Jane","mailing_name":"The Smith Family","line1":"12 Oak St","city":"York","state":"PA","postal_code":"17402","groups":"1"})
 assert "Household added" in r.text
-c.post("/households/1/members/new", data={"kind":"person","first_name":"Jane","last_name":"Smith","maiden_name":"Doe","birth_month":t.month,"birth_day":t.day,"birth_year":1980})
+c.post("/households/1/members/new", data={"kind":"person","first_name":"Jane","last_name":"Smith","other_names":["Doe","Jones"],"birth_month":t.month,"birth_day":t.day,"birth_year":1980})
 r = c.post("/households/1/members/new", data={"kind":"pet","first_name":"Biscuit","species":"Dog","birth_month":"2","birth_day":"29"})
-assert "née Doe" in r.text and "Biscuit" in r.text
+assert "Also Doe, Jones" in r.text and "Biscuit" in r.text
 # archive pet
 r = c.post("/members/2/archive", data={"reason":"Passed away","date":"2026-11-01"}); assert "Archived Biscuit" in r.text
 # new address -> history

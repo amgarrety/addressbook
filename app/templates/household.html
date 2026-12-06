@@ -32,6 +32,7 @@
       {% if m.kind == 'pet' %}<span class="row-icon">{{ ui.icon('paw') }}</span>{% endif %}
       <span class="row-main">
         <span class="row-title">{{ person_name(m) }}</span>
+        {% if m.kind == 'person' and other_names(m) %}<span class="row-sub">Also {{ other_names(m)|join(', ') }}</span>{% endif %}
         <span class="facts">
           {% if m.kind == 'pet' and m.species %}<span>{{ m.species }}</span>{% endif %}
           {% if m.birth_month %}<span>{{ ui.icon('cake') }}{{ fmt_md(m.birth_month, m.birth_day, m.birth_year) }}</span>{% endif %}
@@ -220,6 +221,19 @@
       </form>
     </div>
   </details>
+  {% if others %}
+  <details class="disclose"><summary>Combine with another household</summary>
+    <div class="disclose-body">
+      <form method="post" action="/households/{{ h.id }}/merge" class="form"
+            onsubmit="var s=this.into; return s.value !== '' &amp;&amp; confirm('Move everyone in {{ h.name|replace("'", "\\'") }} into ' + s.options[s.selectedIndex].text + '? This household is then removed.')">
+        <p class="small muted" style="margin:0">For people who live together but came in as separate households. Everyone here moves to the household you pick, with their dates, groups and card history. Addresses it doesn't already have go into its address history.</p>
+        <div class="field"><label for="mi">Move everyone into</label><select id="mi" name="into" required><option value="">Choose…</option>
+          {% for o in others %}<option value="{{ o.id }}">{{ o.name }}</option>{% endfor %}</select></div>
+        <div class="actions"><button class="btn">{{ ui.icon('move', 'i-sm') }}Combine households</button></div>
+      </form>
+    </div>
+  </details>
+  {% endif %}
   <details class="disclose"><summary>Archive or delete</summary>
     <div class="disclose-body form">
       <form method="post" action="/households/{{ h.id }}/archive" class="form">

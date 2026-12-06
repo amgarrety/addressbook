@@ -187,3 +187,63 @@ assert by["Adams, Gabe & Olivia"]["address"]["line1"] == "2829 Voelkel Ave"
 assert by["Adams, Gabe & Olivia"]["address_options"][0]["line1"] == "2829 Voelkel Ave"
 assert "Adams, Mark" in by
 print("PARTNER GROUPING PASS")
+
+# --- Other addresses on the cards are kept as address history ---
+r = c.post("/import", files={"file": ("p.vcf", linked.encode(), "text/vcard")}); tok = r.url.path.rsplit("/", 1)[-1]
+with get_db() as db: b = importer.load_batch(db, tok)
+gi = next(i for i, h in enumerate(b) if h["name"] == "Adams, Gabe & Olivia")
+c.post(f"/import/{tok}", data={"p": [f"{gi}-0", f"{gi}-1"]})
+with get_db() as db:
+    h = db.execute("SELECT id FROM households WHERE name='Adams, Gabe & Olivia'").fetchone()
+    rows = db.execute("SELECT line1, is_current, notes FROM addresses WHERE household_id=? ORDER BY is_current DESC, line1", (h["id"],)).fetchall()
+print([tuple(r) for r in rows])
+assert [(r[0], r[1]) for r in rows] == [("2829 Voelkel Ave", 1), ("2426 Hepplewhite Dr", 0), ("260 Whitehaven Drive", 0)], rows
+page = c.get(f"/households/{h['id']}").text
+assert "Address history" in page and "card (Home)" in page, re.findall(r"From [^<]*", page)
+c.post("/import-undo")
+
+# --- Combining two households afterwards (the Holland case) ---
+with get_db() as db:
+    ross = db.execute("INSERT INTO households(name, notes) VALUES ('Holland, Ross', 'Ross note')").lastrowid
+    emily = db.execute("INSERT INTO households(name) VALUES ('Holland, Emily')").lastrowid
+    db.execute("INSERT INTO members(household_id, first_name, last_name) VALUES (?, 'Ross', 'Holland')", (ross,))
+    em = db.execute("INSERT INTO members(household_id, first_name, last_name) VALUES (?, 'Emily', 'Holland')", (emily,)).lastrowid
+    db.execute("INSERT INTO important_dates(household_id, member_id, label, month, day) VALUES (?, ?, 'Birthday', 3, 4)", (emily, em))
+    db.execute("INSERT INTO addresses(household_id, line1, city, state, postal_code, is_current) VALUES (?, '1 Oak St', 'York', 'PA', '17401', 1)", (ross,))
+    db.execute("INSERT INTO addresses(household_id, line1, city, state, postal_code, is_current) VALUES (?, '9 Elm St', 'Dover', 'PA', '17315', 1)", (emily,))
+    db.execute("INSERT INTO addresses(household_id, line1, city, state, postal_code, is_current) VALUES (?, '1 Oak Street', 'York', 'PA', '17401', 0)", (emily,))
+    g = db.execute("INSERT INTO groups(name) VALUES ('Xmas test')").lastrowid
+    db.execute("INSERT INTO group_members VALUES (?, ?)", (g, emily))
+    db.execute("INSERT INTO card_log VALUES (?, ?, 2025, 1, 0)", (g, emily))
+assert "Combine with another household" in c.get(f"/households/{emily}").text
+r = c.post(f"/households/{emily}/merge", data={"into": str(ross)})
+assert r.url.path == f"/households/{ross}" and "Combined Holland, Emily into Holland, Ross &amp; Emily" in r.text, r.text[:300]
+with get_db() as db:
+    assert not db.execute("SELECT 1 FROM households WHERE id=?", (emily,)).fetchone()
+    h = db.execute("SELECT * FROM households WHERE id=?", (ross,)).fetchone()
+    assert h["name"] == "Holland, Ross & Emily" and h["mailing_name"] == "The Holland Family" and h["notes"] == "Ross note"
+    assert db.execute("SELECT COUNT(*) FROM members WHERE household_id=?", (ross,)).fetchone()[0] == 2
+    assert db.execute("SELECT household_id FROM important_dates WHERE member_id=?", (em,)).fetchone()[0] == ross
+    assert db.execute("SELECT 1 FROM group_members WHERE group_id=? AND household_id=?", (g, ross)).fetchone()
+    assert db.execute("SELECT sent FROM card_log WHERE group_id=? AND household_id=? AND year=2025", (g, ross)).fetchone()[0] == 1
+    addrs = db.execute("SELECT line1, is_current, notes FROM addresses WHERE household_id=? ORDER BY is_current DESC", (ross,)).fetchall()
+    assert [(a[0], a[1]) for a in addrs] == [("1 Oak St", 1), ("9 Elm St", 0)], [tuple(a) for a in addrs]   # duplicate Oak dropped
+    assert addrs[1][2] == "From Holland, Emily"
+print("HOUSEHOLD MERGE PASS")
+
+# --- Other names: several allowed, old maiden names carried over ---
+with get_db() as db:
+    old = db.execute("INSERT INTO members(household_id, first_name, last_name, maiden_name) VALUES (?, 'Ann', 'Lee', 'Park')", (ross,)).lastrowid
+from app.db import init_db
+init_db()
+with get_db() as db:
+    row = db.execute("SELECT maiden_name, other_names FROM members WHERE id=?", (old,)).fetchone()
+    assert row["other_names"] == "Park" and row["maiden_name"] is None
+c.post(f"/members/{old}/edit", data={"kind": "person", "first_name": "Ann", "last_name": "Lee",
+                                      "other_names": ["Park", " Kim  Smith ", "", "park"]})
+with get_db() as db:
+    assert db.execute("SELECT other_names FROM members WHERE id=?", (old,)).fetchone()[0] == "Park\nKim Smith"
+assert "Holland, Ross &amp; Emily" in c.get("/households?q=Kim+Smith").text
+form = c.get(f"/members/{old}/edit").text
+assert form.count('name="other_names"') == 2 and "Add another name" in form
+print("OTHER NAMES PASS")

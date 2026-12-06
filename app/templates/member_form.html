@@ -30,7 +30,16 @@
       <div class="field"><label for="mn">Middle name <span class="hint">optional</span></label><input id="mn" name="middle_name" value="{{ m.middle_name or '' if m }}"></div>
       <div class="field"><label for="nn">Goes by <span class="hint">optional</span></label><input id="nn" name="nickname" value="{{ m.nickname or '' if m }}"></div>
     </div>
-    <div class="field"><label for="mdn">Maiden name <span class="hint">optional, searchable</span></label><input id="mdn" name="maiden_name" value="{{ m.maiden_name or '' if m }}"></div>
+    <div class="field" id="other-names"><span class="label">Other names <span class="hint">maiden or earlier married names, searchable</span></span>
+      {% set names = other_names(m) if m else [] %}
+      {% for n in (names or ['']) %}<input name="other_names" value="{{ n }}" aria-label="Other name" autocomplete="off" style="margin-bottom: var(--s2)">{% endfor %}
+      <button type="button" class="btn btn-quiet btn-sm" id="add-name">{{ ui.icon('plus', 'i-sm') }}Add another name</button></div>
+    <script>
+    document.getElementById('add-name').addEventListener('click', function () {
+      var inputs = document.querySelectorAll('#other-names input'), last = inputs[inputs.length - 1];
+      var el = last.cloneNode(); el.value = ''; last.after(el); el.focus();
+    });
+    </script>
   {% endif %}
     <div class="field"><span class="label">Birthday <span class="hint">year optional</span></span>
       {{ ui.date_fields('birth_', m.birth_month if m, m.birth_day if m, m.birth_year if m) }}</div>

@@ -5,7 +5,7 @@ A small self-hosted address book for a household's shared contacts: card lists, 
 ## What it does
 
 - **Households.** A household is the mailing unit. Each one has an envelope name ("The Smith Family"), people, pets, addresses and dates.
-- **People and pets.** People have first, middle, last, maiden and nickname fields. Both people and pets have birthdays (the year is optional), plus email, phone and notes.
+- **People and pets.** People have first, middle, last and nickname fields, plus any number of other names (maiden or earlier married names). Both people and pets have birthdays (the year is optional), plus email, phone and notes.
 - **Archive instead of delete.** Archive a member with a reason and date ("Passed away", "Moved out"). Archived members drop off lists, labels and the calendar, and their history is kept. A member can also be moved to another household, or to a new one.
 - **Address history.** When a household moves, add the new address and the old one goes to history with an end date. "Make current" puts a past address back. "Fix typo" edits an address in place without archiving it.
 - **Groups.** Examples: Christmas Cards, Graduation Party. Each group has:
@@ -25,7 +25,7 @@ A small self-hosted address book for a household's shared contacts: card lists, 
 - **USPS checking.** With USPS API credentials set, scans are confirmed with USPS and filled in with the post office's standard form and ZIP+4. Saved addresses are checked in the background, and you approve or dismiss each suggested change. USPS gives new apps 60 lookups an hour, so the background checker stays under 48 an hour and results are cached. Home lists addresses that need a look.
 - **Import contacts.** Upload a vCard (.vcf) from iPhone/iCloud, Mac Contacts, Google or Outlook, or a Google or Outlook CSV. A selection screen groups people who share an address into one household, unticks anyone already in People and business-only cards, and can add everything to groups. Birthdays (including Apple's no-year dates), anniversaries, emails, phones and home addresses come across; imported addresses get the same street and USPS checks.
 - **Dashboard.** Shows the next 45 days and households with no current address.
-- **Other.** Search across names (maiden names included), cities and streets. Multiple users. Database backup download and a full CSV export. Can be installed to the phone home screen (PWA).
+- **Other.** Search across names (other names included), cities and streets. Multiple users. Database backup download and a full CSV export. Can be installed to the phone home screen (PWA).
 
 ## Run it
 

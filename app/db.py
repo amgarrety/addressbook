@@ -157,7 +157,8 @@ def get_db():
 # Columns added after the first release. Each is added once if missing.
 MIGRATIONS = {
     "households": {"import_id": "TEXT"},   # which contacts import created it, for Undo
-    "members": {"import_id": "TEXT"},
+    "members": {"import_id": "TEXT",
+                "other_names": "TEXT"},   # previous or other last names, one per line (replaces maiden_name)
     "street_states": {
         "total": "INTEGER",          # counties in the state; less than `counties` done means partly loaded
     },
@@ -182,6 +183,9 @@ def init_db():
             for col, decl in cols.items():
                 if col not in have:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+        # maiden_name became other_names (several allowed); move any old values over once
+        db.execute("UPDATE members SET other_names = maiden_name, maiden_name = NULL "
+                   "WHERE maiden_name IS NOT NULL AND maiden_name != ''")
 
 
 def meta_get(db, key, default=None):

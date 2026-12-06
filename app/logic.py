@@ -11,10 +11,11 @@ def person_name(m, with_maiden=True) -> str:
         parts.append(m["middle_name"])
     if m["last_name"]:
         parts.append(m["last_name"])
-    name = " ".join(parts)
-    if with_maiden and m["maiden_name"]:
-        name += f" (née {m['maiden_name']})"
-    return name
+    return " ".join(parts)
+
+
+def other_names(m) -> list[str]:
+    return [n for n in (m["other_names"] or "").split("\n") if n.strip()]
 
 
 def short_name(m) -> str:

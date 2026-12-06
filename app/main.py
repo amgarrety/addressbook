@@ -46,7 +46,7 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 templates = Jinja2Templates(directory=os.path.join(HERE, "templates"))
 templates.env.globals.update(
-    person_name=logic.person_name, short_name=logic.short_name, format_address=logic.format_address,
+    person_name=logic.person_name, other_names=logic.other_names, short_name=logic.short_name, format_address=logic.format_address,
     mailing_name=logic.mailing_name, fmt_md=logic.fmt_md, stamp_of=logic.stamp_of, this_year=lambda: date.today().year,
 )
 app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
@@ -216,7 +216,7 @@ def households(request: Request, q: str = "", archived: int = 0, search: int = 0
                LEFT JOIN members m ON m.household_id = h.id
                LEFT JOIN addresses a ON a.household_id = h.id
                WHERE h.archived = ? AND (? = '%%' OR h.name LIKE ? OR h.mailing_name LIKE ?
-                 OR m.first_name LIKE ? OR m.last_name LIKE ? OR m.maiden_name LIKE ? OR m.nickname LIKE ?
+                 OR m.first_name LIKE ? OR m.last_name LIKE ? OR m.other_names LIKE ? OR m.nickname LIKE ?
                  OR a.city LIKE ? OR a.line1 LIKE ?)
                ORDER BY h.name COLLATE NOCASE""",
             (archived, like, like, like, like, like, like, like, like, like)).fetchall()
@@ -277,13 +277,15 @@ def household_detail(request: Request, hid: int):
         groups = db.execute("""SELECT g.*, EXISTS(SELECT 1 FROM group_members gm WHERE gm.group_id=g.id
                                AND gm.household_id=?) AS member FROM groups g ORDER BY g.name COLLATE NOCASE""",
                             (hid,)).fetchall()
+        others = db.execute("SELECT id, name FROM households WHERE id != ? AND archived = 0 "
+                            "ORDER BY name COLLATE NOCASE", (hid,)).fetchall()
         cards = db.execute("""SELECT c.*, g.name AS group_name FROM card_log c JOIN groups g ON g.id=c.group_id
                               WHERE c.household_id=? AND (c.sent=1 OR c.received=1)
                               ORDER BY c.year DESC, g.name""", (hid,)).fetchall()
     suggestions = {a["id"]: json.loads(a["usps_suggestion"]) for a in addresses if a["usps_suggestion"]}
     street_options = {a["id"]: json.loads(a["street_suggestion"]) for a in addresses if a["street_suggestion"]}
     return render(request, "household.html", h=h, members=members, addresses=addresses,
-                  dates=dates, groups=groups, cards=cards, suggestions=suggestions, street_options=street_options,
+                  dates=dates, groups=groups, cards=cards, others=others, suggestions=suggestions, street_options=street_options,
                   usps_on=usps.configured(), dpv=usps.DPV_MEANING)
 
 
@@ -315,6 +317,54 @@ def household_delete(request: Request, hid: int):
     return go("/households", request, f"Deleted {h['name']}.")
 
 
+@app.post("/households/{hid}/merge")
+async def household_merge(request: Request, hid: int):
+    """Fold this household into another: its people, pets, dates, groups and card history move over,
+    its addresses join the other's history, and this one is removed."""
+    form = await request.form()
+    target = num(form, "into")
+    if not target or target == hid:
+        return go(f"/households/{hid}", request, "Pick the household to combine with.", error=True)
+    with get_db() as db:
+        src = one(db, "SELECT * FROM households WHERE id=?", hid)
+        dst = one(db, "SELECT * FROM households WHERE id=?", target)
+        before = [dict(r) for r in db.execute("SELECT first_name AS first, last_name AS last FROM members "
+                                              "WHERE household_id=? AND archived=0 AND kind='person' ORDER BY id", (target,))]
+        db.execute("UPDATE members SET household_id=? WHERE household_id=?", (target, hid))
+        db.execute("UPDATE important_dates SET household_id=? WHERE household_id=?", (target, hid))
+        db.execute("INSERT OR IGNORE INTO group_members SELECT group_id, ? FROM group_members WHERE household_id=?",
+                   (target, hid))
+        for c in db.execute("SELECT * FROM card_log WHERE household_id=?", (hid,)).fetchall():
+            db.execute("""INSERT INTO card_log(group_id, household_id, year, sent, received) VALUES (?,?,?,?,?)
+                          ON CONFLICT(group_id, household_id, year) DO UPDATE SET
+                          sent = MAX(sent, excluded.sent), received = MAX(received, excluded.received)""",
+                       (c["group_id"], target, c["year"], c["sent"], c["received"]))
+        have = [dict(a) for a in db.execute("SELECT * FROM addresses WHERE household_id=?", (target,))]
+        has_current = any(a["is_current"] for a in have)
+        today = date.today().isoformat()
+        for a in db.execute("SELECT * FROM addresses WHERE household_id=?", (hid,)).fetchall():
+            if any(importer.same_address(dict(a), b) for b in have):
+                continue                       # already on file there
+            keep_current = a["is_current"] and not has_current
+            note = f"From {src['name']}"
+            db.execute("UPDATE addresses SET household_id=?, is_current=?, end_date=?, notes=? WHERE id=?",
+                       (target, 1 if keep_current else 0,
+                        a["end_date"] or (None if keep_current or not a["is_current"] else today),
+                        a["notes"] or (None if keep_current else note), a["id"]))
+            has_current = has_current or keep_current
+        notes = "\n\n".join(n for n in (dst["notes"], src["notes"]) if n)
+        name = dst["name"]
+        after = [dict(r) for r in db.execute("SELECT first_name AS first, last_name AS last FROM members "
+                                             "WHERE household_id=? AND archived=0 AND kind='person' ORDER BY id", (target,))]
+        if before and name == importer.propose_name(before) and len(after) > len(before):
+            name = importer.propose_name(after)     # "Holland, Ross" becomes "Holland, Ross & Emily"
+        mailing = dst["mailing_name"] or importer.family_name(after) or None
+        db.execute("UPDATE households SET name=?, mailing_name=?, notes=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                   (name, mailing, notes or None, target))
+        db.execute("DELETE FROM households WHERE id=?", (hid,))
+    return go(f"/households/{target}", request, f"Combined {src['name']} into {name}.")
+
+
 @app.post("/households/{hid}/groups")
 async def household_groups(request: Request, hid: int):
     form = await request.form()
@@ -327,13 +377,19 @@ async def household_groups(request: Request, hid: int):
 
 # ---------- members (people & pets) ----------
 
-MEMBER_FIELDS = ("kind", "first_name", "middle_name", "last_name", "maiden_name", "nickname", "species",
+MEMBER_FIELDS = ("kind", "first_name", "middle_name", "last_name", "nickname", "species",
                  "email", "phone", "notes")
 
 
 def member_values(form):
     v = {k: val(form, k) for k in MEMBER_FIELDS}
     v["kind"] = "pet" if v["kind"] == "pet" else "person"
+    names = []
+    for n in form.getlist("other_names"):
+        n = " ".join(str(n).split())
+        if n and n.lower() not in (x.lower() for x in names):
+            names.append(n)
+    v["other_names"] = "\n".join(names) or None
     v["birth_month"], v["birth_day"], v["birth_year"] = num(form, "birth_month"), num(form, "birth_day"), num(form, "birth_year")
     if not (v["birth_month"] and v["birth_day"]):
         v["birth_month"] = v["birth_day"] = v["birth_year"] = None
@@ -707,6 +763,19 @@ async def import_commit(request: Request, token: str):
                                       (a.get("state") or "").upper()[:20] or None, a.get("postal_code") or None,
                                       a.get("country") or "USA", date.today().isoformat())).lastrowid
                     usps.queue(db, aid)
+                # the other home addresses on their cards are most likely past ones: keep them as history
+                pool = list(options) + [o for t, i in into.items() if i == hi for o in batch[t].get("address_options") or []]
+                kept = [a] if a and a.get("line1") else []
+                for o in pool:
+                    if not o.get("line1") or o.get("kind") == "work" or any(importer.same_address(o, k) for k in kept):
+                        continue
+                    kept.append(o)
+                    db.execute("""INSERT INTO addresses(household_id, line1, line2, city, state, postal_code,
+                                  country, is_current, notes, street_queued) VALUES (?,?,?,?,?,?,?,0,?,0)""",
+                               (hid, o["line1"], o.get("line2") or None, o.get("city") or None,
+                                (o.get("state") or "").upper()[:20] or None, o.get("postal_code") or None,
+                                o.get("country") or "USA",
+                                "From " + (f"{o['who']}'s card" if o.get("who") else "the imported card") + (f" ({o['label']})" if o.get("label") else "")))
             anniversaries = set()
             for p in chosen:
                 b = p.get("bday") or [None, None, None]
@@ -1084,7 +1153,7 @@ def export_all():
     with get_db() as db:
         rows = db.execute(
             """SELECT h.name AS household, h.mailing_name, m.kind, m.first_name, m.middle_name, m.last_name,
-                      m.maiden_name, m.nickname, m.species, m.birth_month, m.birth_day, m.birth_year,
+                      REPLACE(m.other_names, char(10), '; ') AS other_names, m.nickname, m.species, m.birth_month, m.birth_day, m.birth_year,
                       m.email, m.phone, m.archived, m.archived_reason,
                       a.line1, a.line2, a.city, a.state, a.postal_code, a.country
                FROM households h LEFT JOIN members m ON m.household_id = h.id
