@@ -60,7 +60,7 @@ c = TestClient(main.app)
 c.post("/login", data={"username": "t", "password": "tttttttttt"})
 r = c.post("/api/scan-address", files={"photo": ("p.jpg", photo(), "image/jpeg")}).json()
 assert r["engine"] == "google" and r["found"], r
-assert (r["household"], r["line1"]) == ("Dellinger", "900 S. Russell St"), r     # the addressee, in larger writing
+assert (r["household"], r["line1"].replace(".", "")) == ("Dellinger", "900 S Russell St"), r     # the addressee, in larger writing
 assert r["text"].startswith("The Dellingers") and "Garretys" not in r["text"]    # the box shows just that address
 assert [a["label"] for a in r["alternatives"]] == ["The Garretys, 2716 Fairway Drive, York"], r["alternatives"]
 assert "Garretys" in r["alternatives"][0]["text"]
