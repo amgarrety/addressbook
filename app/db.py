@@ -108,6 +108,10 @@ CREATE TABLE IF NOT EXISTS street_states (
     state TEXT PRIMARY KEY,      -- USPS abbreviation
     year INTEGER, counties INTEGER, streets INTEGER, loaded_at TEXT
 );
+CREATE TABLE IF NOT EXISTS street_counties (
+    file TEXT PRIMARY KEY,       -- TIGER county file already loaded, so a download can resume
+    state TEXT NOT NULL, year INTEGER, loaded_at TEXT
+);
 CREATE TABLE IF NOT EXISTS usps_cache (
     key TEXT PRIMARY KEY,        -- normalized request
     response TEXT NOT NULL,      -- JSON
@@ -143,6 +147,9 @@ def get_db():
 
 # Columns added after the first release. Each is added once if missing.
 MIGRATIONS = {
+    "street_states": {
+        "total": "INTEGER",          # counties in the state; less than `counties` done means partly loaded
+    },
     "addresses": {
         "usps_status": "TEXT",       # Y, D, S, N (USPS DPV codes), 'none' (no match), 'error', or NULL (unchecked)
         "usps_checked_at": "TEXT",

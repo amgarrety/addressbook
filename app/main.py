@@ -834,6 +834,7 @@ def streets_delete(request: Request, state: str):
     with get_db() as db:
         db.execute("DELETE FROM streets WHERE state = ?", (state.upper(),))
         db.execute("DELETE FROM street_states WHERE state = ?", (state.upper(),))
+        db.execute("DELETE FROM street_counties WHERE state = ?", (state.upper(),))
     return go("/settings", request, f"Removed street data for {state.upper()}.")
 
 

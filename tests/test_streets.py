@@ -100,3 +100,41 @@ except streets.CensusError as e:
     print("reported:", e)
     assert "tl_2026_42071_addrfeat.zip" in str(e) and "Request Rejected" in str(e) and "HTTP 200, text/html" in str(e)
 print("retry and error reporting OK")
+
+# Resume: a two-county state where the second county is blocked, then the block lifts
+z2 = io.BytesIO()
+with zipfile.ZipFile(z2, "w") as zf:
+    zf.writestr("tl_2026_42133_addrfeat.dbf", write_dbf([dict(FULLNAME="Market St", LFROMHN="1", LTOHN="999", ZIPL="17401")]))
+york_zip = z2.getvalue()
+blocked = {"on": True, "york_hits": 0, "lanc_hits": 0}
+def two_counties(req):
+    u = str(req.url)
+    if u.endswith("TIGER2026/ADDRFEAT/") and req.method == "GET":
+        return httpx.Response(200, text='tl_2026_42071_addrfeat.zip tl_2026_42133_addrfeat.zip')
+    if u.endswith("tl_2026_42133_addrfeat.zip"):
+        blocked["york_hits"] += 1
+        return httpx.Response(200, text=REJECT, headers={"content-type": "text/html"}) if blocked["on"] else httpx.Response(200, content=york_zip)
+    if u.endswith("tl_2026_42071_addrfeat.zip"):
+        blocked["lanc_hits"] += 1
+    return handler(req)
+with get_db() as db:  # start from nothing for PA
+    db.execute("DELETE FROM streets WHERE state='PA'"); db.execute("DELETE FROM street_counties"); db.execute("DELETE FROM street_states")
+msgs = []
+try:
+    streets.load_state("PA", client=httpx.Client(transport=httpx.MockTransport(two_counties)), progress=msgs.append); raise SystemExit("should fail")
+except streets.CensusError as e:
+    assert "Counties already downloaded are kept" in str(e)
+assert any("asked us to slow down" in m for m in msgs), msgs
+with get_db() as db:
+    st = db.execute("SELECT counties, total, streets FROM street_states WHERE state='PA'").fetchone()
+assert tuple(st) == (1, 2, 10), tuple(st)
+blocked["on"] = False; lancaster_before = blocked["lanc_hits"]
+r = streets.load_state("PA", client=httpx.Client(transport=httpx.MockTransport(two_counties)))
+assert r["streets"] == 11 and blocked["lanc_hits"] == lancaster_before, ("resume should not refetch county 1", r, blocked)
+with get_db() as db:
+    assert tuple(db.execute("SELECT counties, total FROM street_states WHERE state='PA'").fetchone()) == (2, 2)
+assert streets.correct("10 Markt St", "17401")["line1"] == "10 Market St"
+# Downloading a complete state again refreshes it from the start
+r = streets.load_state("PA", client=httpx.Client(transport=httpx.MockTransport(two_counties)))
+assert r["streets"] == 11 and blocked["lanc_hits"] == lancaster_before + 1, blocked
+print("resume and refresh OK")

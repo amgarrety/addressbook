@@ -180,29 +180,45 @@ class CensusError(RuntimeError):
     pass
 
 
-def fetch_zip(client: httpx.Client, url: str, attempts: int = 3) -> bytes:
-    """Download a county file, checking it really is a zip. Census's web filter can answer
-    with an HTML page and status 200, so the status code alone isn't enough."""
+PAUSE_SECONDS = 6                 # between county downloads; the Census firewall blocked ~1 per second
+BLOCK_WAITS = (120, 300, 900)     # after a rejection: wait 2, 5, then 15 minutes before giving up
+
+
+def _rejection(r: httpx.Response) -> tuple[str, str]:
+    ctype = r.headers.get("content-type", "unknown type")
+    detail = f"HTTP {r.status_code}, {ctype}, {len(r.content):,} bytes"
+    snippet = ""
+    if "text" in ctype or "html" in ctype or r.content[:1] == b"<":
+        text = re.sub(r"<[^>]+>", " ", r.text[:2000])
+        snippet = re.sub(r"\s+", " ", text).strip()[:200]
+    return detail, snippet
+
+
+def fetch_zip(client: httpx.Client, url: str, progress=None, waits=BLOCK_WAITS) -> bytes:
+    """Download a county file, checking it really is a zip. Census's firewall answers with an
+    HTML "Request Rejected" page and status 200 when it decides we're going too fast, so the
+    status code alone isn't enough. On a rejection, wait it out rather than hammering."""
+    name = url.rsplit("/", 1)[-1]
     detail = snippet = ""
-    for attempt in range(1, attempts + 1):
+    for attempt, wait in enumerate((*waits, None), 1):
         try:
             r = client.get(url)
         except httpx.HTTPError as e:
-            detail = f"network error: {e.__class__.__name__}"
+            detail, snippet = f"network error: {e.__class__.__name__}", ""
         else:
             if r.status_code == 200 and r.content[:4] == b"PK\x03\x04":
                 return r.content
-            ctype = r.headers.get("content-type", "unknown type")
-            detail = f"HTTP {r.status_code}, {ctype}, {len(r.content):,} bytes"
-            if "text" in ctype or "html" in ctype or r.content[:1] == b"<":
-                text = re.sub(r"<[^>]+>", " ", r.text[:2000])
-                snippet = re.sub(r"\s+", " ", text).strip()[:200]
-        log.warning("Census download attempt %d of %d failed for %s: %s %s",
-                    attempt, attempts, url.rsplit("/", 1)[-1], detail, snippet)
-        if attempt < attempts:
-            time.sleep(5 * attempt)
-    raise CensusError(f"Census didn't send a zip for {url.rsplit('/', 1)[-1]} ({detail})."
-                      + (f" It said: “{snippet[:160]}”" if snippet else ""))
+            detail, snippet = _rejection(r)
+        log.warning("Census download failed for %s (attempt %d): %s %s", name, attempt, detail, snippet)
+        if wait is None:
+            break
+        if progress:
+            progress(f"The Census site asked us to slow down. Waiting {wait // 60} minutes, then continuing "
+                     f"(attempt {attempt + 1} of {len(waits) + 1}).")
+        time.sleep(wait)
+    raise CensusError(f"Census didn't send {name} ({detail})."
+                      + (f" It said: “{snippet[:160]}”" if snippet else "")
+                      + " Counties already downloaded are kept; download the state again later to continue.")
 
 
 def latest_year(client: httpx.Client) -> int:
@@ -214,8 +230,30 @@ def latest_year(client: httpx.Client) -> int:
     raise RuntimeError("Couldn't find a TIGER release with address ranges.")
 
 
+def _upsert_county(db, state: str, year: int, fname: str, rows: dict, done: int, total: int):
+    """Merge one county into streets (widening number ranges) and record it as done, in one transaction."""
+    db.executemany(
+        """INSERT INTO streets(zip, name, norm, lo, hi, state) VALUES (?,?,?,?,?,?)
+           ON CONFLICT(zip, norm) DO UPDATE SET
+             lo = CASE WHEN excluded.lo IS NULL THEN streets.lo WHEN streets.lo IS NULL THEN excluded.lo
+                       ELSE MIN(streets.lo, excluded.lo) END,
+             hi = CASE WHEN excluded.hi IS NULL THEN streets.hi WHEN streets.hi IS NULL THEN excluded.hi
+                       ELSE MAX(streets.hi, excluded.hi) END""",
+        [(z5, v[0], norm, v[1], v[2], state) for (z5, norm), v in rows.items()])
+    db.execute("INSERT OR REPLACE INTO street_counties(file, state, year, loaded_at) VALUES (?,?,?,?)",
+               (fname, state, year, datetime.now().isoformat(timespec="seconds")))
+    n = db.execute("SELECT COUNT(*) FROM streets WHERE state = ?", (state,)).fetchone()[0]
+    db.execute("""INSERT INTO street_states(state, year, counties, total, streets, loaded_at) VALUES (?,?,?,?,?,?)
+                  ON CONFLICT(state) DO UPDATE SET year=excluded.year, counties=excluded.counties,
+                  total=excluded.total, streets=excluded.streets, loaded_at=excluded.loaded_at""",
+               (state, year, done, total, n, datetime.now().isoformat(timespec="seconds")))
+    return n
+
+
 def load_state(state: str, client: httpx.Client | None = None, progress=None) -> dict:
-    """Download every county file for a state and replace that state's streets."""
+    """Download a state's county files, one at a time and slowly. Each finished county is saved
+    straight away, so an interrupted download picks up where it stopped. Downloading a state that
+    is already complete starts it over (a refresh)."""
     state = state.upper()
     fips = STATE_FIPS[state]
     own = client is None
@@ -228,31 +266,38 @@ def load_state(state: str, client: httpx.Client | None = None, progress=None) ->
         files = sorted(set(re.findall(rf"tl_{year}_{fips}\d{{3}}_addrfeat\.zip", client.get(base).text)))
         if not files:
             raise RuntimeError(f"No county files found for {state} in TIGER{year}.")
-        agg: dict[tuple[str, str], list] = {}
-        for i, f in enumerate(files, 1):
+        with get_db() as db:
+            done = {r["file"] for r in db.execute(
+                "SELECT file FROM street_counties WHERE state = ? AND year = ?", (state, year))}
+            if not done or done >= set(files):  # fresh start, or a refresh of a complete state
+                db.execute("DELETE FROM streets WHERE state = ?", (state,))
+                db.execute("DELETE FROM street_counties WHERE state = ?", (state,))
+                db.execute("DELETE FROM street_states WHERE state = ?", (state,))
+                done = set()
+        todo = [f for f in files if f not in done]
+        n = 0
+        for i, f in enumerate(todo):
+            count = len(done) + i + 1
             if progress:
-                progress(f"{state}: county {i} of {len(files)}")
-            if i > 1:
-                time.sleep(0.5)  # be gentle with the Census servers
-            for z5, name, lo, hi in rows_from_addrfeat(fetch_zip(client, base + f)):
+                progress(f"{state}: county {count} of {len(files)}")
+            if i:
+                time.sleep(PAUSE_SECONDS)
+            rows: dict[tuple[str, str], list] = {}
+            for z5, name, lo, hi in rows_from_addrfeat(fetch_zip(client, base + f, progress)):
                 key = (z5, normalize(name))
-                cur = agg.get(key)
+                cur = rows.get(key)
                 if cur is None:
-                    agg[key] = [name, lo, hi]
+                    rows[key] = [name, lo, hi]
                 else:
                     if lo is not None:
                         cur[1] = lo if cur[1] is None else min(cur[1], lo)
                     if hi is not None:
                         cur[2] = hi if cur[2] is None else max(cur[2], hi)
+            with get_db() as db:
+                n = _upsert_county(db, state, year, f, rows, count, len(files))
         with get_db() as db:
-            db.execute("DELETE FROM streets WHERE state = ?", (state,))
-            db.executemany("INSERT OR REPLACE INTO streets(zip, name, norm, lo, hi, state) VALUES (?,?,?,?,?,?)",
-                           [(z5, v[0], norm, v[1], v[2], state) for (z5, norm), v in agg.items()])
-            db.execute("""INSERT INTO street_states(state, year, counties, streets, loaded_at) VALUES (?,?,?,?,?)
-                          ON CONFLICT(state) DO UPDATE SET year=excluded.year, counties=excluded.counties,
-                          streets=excluded.streets, loaded_at=excluded.loaded_at""",
-                       (state, year, len(files), len(agg), datetime.now().isoformat(timespec="seconds")))
-        return {"state": state, "year": year, "counties": len(files), "streets": len(agg)}
+            n = db.execute("SELECT COUNT(*) FROM streets WHERE state = ?", (state,)).fetchone()[0]
+        return {"state": state, "year": year, "counties": len(files), "streets": n}
     finally:
         if own:
             client.close()
