@@ -1,6 +1,6 @@
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from app.addrparse import parse
+from app.addrparse import parse, parse_all
 
 CASES = [
  ("JOHN & JANE SMITH\n123 MAIN ST APT 4B\nYORK PA 17403-1234",
@@ -51,3 +51,18 @@ assert from_lines(["Dan & Emily Carter", "and family"])["mailing_name"] == "Dan 
 r = parse("USA FOREVER\nMR & MRS JOHN SMITH\n45 ELM ST\nDOVER PA 17315")
 assert (r["name"], r["household"], r["people"][0]["first"]) == ("Mr & Mrs John Smith", "Smith, John", "John"), r
 print(f"{len(NAME_CASES)}/{len(NAME_CASES)} name cases pass")
+
+# --- Real envelopes (as Google would read them) ---
+ENVELOPES = [
+  ("Karalisa, Amos, and Miles\n352 Ridge Road\nFawn Grove PA 17321", ["Karalisa", "Amos", "Miles"], "352 Ridge Road", 1),
+  ("The Schoofs-\nWeisensel Family\n126 Vine Street\nDelavan WI 53115", [], "126 Vine Street", 1),
+  ("The Garretys\n2716 Fairway Drive\nYork PA, 17402\nThe Dellingers\n900 S. Russell St.\nYork PA 17402", [], "900 S. Russell St", 2),
+  ("The Garretys\n2716 Fairway Drive\nYork PA, 17402\nRonni and Jon Cepillo\n8882 Tenbury Ct.\nBristow VA 20136", ["Ronni", "Jon"], "8882 Tenbury Ct", 2),
+]
+for text, firsts, street, blocks in ENVELOPES:
+    found = parse_all(text)
+    r = found[-1]
+    assert len(found) == blocks and r["line1"] == street and [p["first"] for p in r.get("people", [])] == firsts, (text, found)
+assert parse_all(ENVELOPES[1][0])[0]["household"] == "Schoofs-Weisensel"
+assert parse_all(ENVELOPES[2][0])[0]["postal_code"] == "17402"   # "York PA, 17402"
+print(f"{len(ENVELOPES)}/{len(ENVELOPES)} envelopes pass")

@@ -97,6 +97,14 @@ def household_name(people: list[dict], family_last: str = "") -> str:
 def from_lines(lines: list[str]) -> dict:
     """The name lines of one label, nearest the street last. Returns household, mailing_name and people."""
     lines = [l.strip() for l in lines if l.strip()]
+    # A name split across lines at a hyphen: "The Schoofs-" / "Weisensel Family"
+    joined = []
+    for l in lines:
+        if joined and joined[-1].endswith("-"):
+            joined[-1] += l
+        else:
+            joined.append(l)
+    lines = joined
     if len(lines) == 1 and BUSINESS.search(lines[0]):
         return {"household": lines[0], "mailing_name": lines[0], "people": [], "family": False}
     people, family, family_last = [], False, ""
