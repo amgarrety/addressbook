@@ -73,9 +73,9 @@ with get_db() as db:
     assert usps.apply_zip4_suggestions(db) == 1
     assert db.execute("SELECT postal_code FROM addresses WHERE line1='22 Harbor View Dr'").fetchone()[0] == "21230-5100"
 home = c.get("/").text
-assert "Addresses to review" in home and home.count('Address not found') + home.count('Post office format') + home.count('House number') >= 3
+assert "Addresses to review" in home and home.count('Address not found') + home.count('Standardized format') + home.count('House number') >= 3
 page = c.get("/households/1").text
-assert "The post office writes it as" in page and "17601-4123" in page
+assert "USPS standardized format:" in page and "17601-4123" in page
 c.post("/addresses/1/usps", data={"action": "accept"})
 with get_db() as db: a = dict(db.execute("SELECT * FROM addresses WHERE id=1").fetchone())
 assert (a["line1"], a["city"], a["state"], a["postal_code"], a["usps_suggestion"]) == ("1907 Orchard Ln", "Lancaster", "PA", "17601-4123", None), a

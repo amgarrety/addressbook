@@ -89,10 +89,16 @@ print("VERSION OK")
 # Add household with people from the form
 c2 = TestClient(main.app); c2.post("/login", data={"username": "admin", "password": "admin-pass-1"})
 page = c2.get("/households/new").text
-assert 'name="person_first"' in page and "Add another person" in page
+assert 'name="person_first"' in page and "Add a pet" in page and 'value="child"' in page and "Scan an envelope" in page
 r = c2.post("/households/new", data={"name": "Carter, Dan & Emily", "mailing_name": "Dan & Emily Carter",
-                                     "person_first": ["Dan", "Emily", ""], "person_last": ["Carter", "Carter", ""]})
-assert "Household added with 2 people" in r.text and "Emily" in r.text, r.text[:300]
+                                     "person_type": ["adult", "adult", "child", "pet", "adult"],
+                                     "person_first": ["Dan", "Emily", "Ava", "Max", ""], "person_last": ["Carter", "Carter", "Carter", "", ""]})
+assert "Household added with 3 people and 1 pet" in r.text and "Emily" in r.text, r.text[:300]
+with get_db() as db:
+    ms = {m["first_name"]: (m["kind"], m["age_group"], m["last_name"]) for m in db.execute(
+        "SELECT * FROM members WHERE household_id=(SELECT id FROM households WHERE name='Carter, Dan & Emily')")}
+assert ms == {"Dan": ("person", "adult", "Carter"), "Emily": ("person", "adult", "Carter"), "Ava": ("person", "child", "Carter"),
+              "Max": ("pet", None, None)}, ms
 print("ADD HOUSEHOLD WITH PEOPLE OK")
 
 # Groups save on tap (autosave request), and pages mark what's still being checked

@@ -337,10 +337,11 @@ input.is-filled { border-color: var(--success); background: color-mix(in srgb, v
 .app-version { font-size: var(--t-xs, 0.75rem); color: var(--ink-3, var(--ink-2)); padding: var(--s2) var(--s3) 0; }
 
 /* People rows on the add-household form */
-.form .field-row.person-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: var(--s2); align-items: end; }
-.person-row .field { min-width: 0; }
-.person-row .icon-btn { margin-bottom: 4px; }
-.person-row + .person-row label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.person-row { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--s2); align-items: center; }
+.person-row + .person-row { margin-top: var(--s2); }
+.person-row .field { min-width: 0; margin: 0; }
+.person-row .field.is-hidden { visibility: hidden; }
+.capture-scan .actions { margin: 0; }
 
 /* A part of the page that updates itself while something is pending; it lays out like its contents */
 [data-live]:not(.panel) { display: contents; }

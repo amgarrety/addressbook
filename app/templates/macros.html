@@ -52,17 +52,20 @@
 <div class="empty"><p>{{ text }}</p>{% if action_url %}<a class="btn btn-primary" href="{{ action_url }}">{{ icon('plus') }}{{ action_label }}</a>{% endif %}</div>
 {%- endmacro %}
 
-{% macro address_capture() -%}
-<div class="capture" data-capture>
+{#- scan: a "Scan a label" button; paste: a "Paste an address" button. With scan alone (the top of Add
+    household), the text box appears after a scan, showing what was read so it can be corrected. -#}
+{% macro address_capture(scan=True, paste=True, scan_label='Scan a label') -%}
+<div class="capture{{ ' capture-scan' if scan and not paste }}" data-capture>
   <div class="actions">
-    <label class="btn">{{ icon('camera', 'i-sm') }}Scan a label
-      <input type="file" accept="image/*" capture="environment" data-capture-photo class="sr-only"></label>
-    <button type="button" class="btn btn-quiet" data-capture-toggle aria-expanded="false">{{ icon('clipboard', 'i-sm') }}Paste an address</button>
+    {% if scan %}<label class="btn{{ ' btn-primary' if not paste }}">{{ icon('camera', 'i-sm') }}{{ scan_label }}
+      <input type="file" accept="image/*" capture="environment" data-capture-photo class="sr-only"></label>{% endif %}
+    {% if paste %}<button type="button" class="btn btn-quiet" data-capture-toggle aria-expanded="false">{{ icon('clipboard', 'i-sm') }}Paste an address</button>{% endif %}
   </div>
   <div class="capture-paste" data-capture-pane hidden>
-    <label class="field"><span class="label">Address text</span>
-    <textarea rows="4" data-capture-text placeholder="Jane Smith&#10;123 Main St Apt 4B&#10;York, PA 17403"></textarea></label>
-    <div class="actions"><button type="button" class="btn btn-sm" data-capture-parse>Fill in the fields</button></div>
+    <label class="field"><span class="label">{{ 'Address text' if paste else 'What the scan read' }}</span>
+    <textarea rows="4" data-capture-text placeholder="Jane Smith&#10;123 Main St Apt 4B&#10;York, PA 17403"></textarea>
+    {% if not paste %}<span class="hint">Fix any misread words, then read it again.</span>{% endif %}</label>
+    <div class="actions"><button type="button" class="btn btn-sm" data-capture-parse>{{ 'Fill in the fields' if paste else 'Read it again' }}</button></div>
   </div>
   <p class="capture-status hint" data-capture-status role="status" aria-live="polite"></p>
   <ul class="capture-notes" data-capture-notes hidden></ul>

@@ -23,14 +23,14 @@
 <section class="panel followup" role="status">
   <div class="panel-body form">
     <p style="margin:0"><strong>{{ ui.icon('alert', 'i-sm') }} May be out of date</strong> <span class="muted">· marked {{ h.followup_since }}</span>{% if h.followup_note %}<br>{{ h.followup_note }}{% endif %}</p>
-    <p class="small muted" style="margin:0">What's on file is kept and still used. Lists, labels and exports flag this household until it's marked up to date.</p>
+    <p class="small muted" style="margin:0">The current address will remain in use, however lists, labels, and exports will present a warning for this record until it is marked as "up to date".</p>
     <div class="actions">
       <form method="post" action="/households/{{ h.id }}/followup"><input type="hidden" name="action" value="clear">
         <button class="btn btn-sm">{{ ui.icon('check', 'i-sm') }}Mark as up to date</button></form>
     </div>
     <details class="disclose"><summary>Change the note</summary><div class="disclose-body">
       <form method="post" action="/households/{{ h.id }}/followup" class="form">
-        <div class="field"><label for="fn2" class="sr-only">Note</label><input id="fn2" name="note" value="{{ h.followup_note or '' }}" placeholder="Heard they moved; ask at the reunion"></div>
+        <div class="field"><label for="fn2" class="sr-only">Note</label><input id="fn2" name="note" value="{{ h.followup_note or '' }}" placeholder="Moved to New Mexico"></div>
         <div class="actions"><button class="btn btn-sm">Save note</button></div></form></div></details>
   </div>
 </section>
@@ -38,8 +38,8 @@
 <details class="disclose followup-mark"><summary>{{ ui.icon('alert', 'i-sm') }}Mark as out of date</summary>
   <div class="disclose-body">
     <form method="post" action="/households/{{ h.id }}/followup" class="form">
-      <p class="small muted" style="margin:0">For when you know something here is wrong but don't have the new details yet. Nothing is changed; the household is flagged for follow-up, including on printed lists.</p>
-      <div class="field"><label for="fn1">What might be out of date <span class="hint">optional</span></label><input id="fn1" name="note" placeholder="Heard they moved; ask at the reunion"></div>
+      <p class="small muted" style="margin:0">For when you know the record is out of date but you don't have the new details yet. Nothing is changed; the household is flagged for follow-up, including on printed lists.</p>
+      <div class="field"><label for="fn1">What might be out of date <span class="hint">optional</span></label><input id="fn1" name="note" placeholder="Moved to New Mexico"></div>
       <div class="actions"><button class="btn">{{ ui.icon('alert', 'i-sm') }}Mark as out of date</button></div>
     </form>
   </div>
@@ -142,7 +142,7 @@
   {% set sug = suggestions.get(a.id) %}
   {% if sug %}
   <div class="suggest">
-    <p class="label" style="margin:0 0 var(--s2)">The post office writes it as</p>
+    <p class="label" style="margin:0 0 var(--s2)">USPS standardized format:</p>
     <address class="envelope">{{ sug.line1 }}{% if sug.line2 %} {{ sug.line2 }}{% endif %}<br>{{ sug.city }}, {{ sug.state }} {{ sug.postal_code }}</address>
     <div class="actions" style="margin-top: var(--s3)">
       <form method="post" action="/addresses/{{ a.id }}/usps"><input type="hidden" name="action" value="accept"><button class="btn btn-primary btn-sm">Use this version</button></form>
@@ -197,7 +197,7 @@
             <div class="field"><label for="psd">Lived there from <span class="hint">optional</span></label><input id="psd" name="start_date" type="date"></div>
             <div class="field"><label for="ped">Until <span class="hint">optional</span></label><input id="ped" name="end_date" type="date"></div>
           </div>
-          <p class="small muted" style="margin:0">Goes straight into the history. It isn't used for labels or checked with the post office.</p>
+          <p class="small muted" style="margin:0">Records to address history only. Isn't used for labels, and isn't checked for accuracy.</p>
           <div class="actions"><button class="btn btn-primary">Add to history</button></div>
         </form>
       </div>
@@ -219,7 +219,7 @@
     </li>
   {% endfor %}
   </ul>
-  {% else %}<div class="panel-body"><p class="muted small" style="margin:0">Anniversaries, memorials, adoption days. Birthdays are kept on each person and pet.</p></div>{% endif %}
+  {% else %}<div class="panel-body"><p class="muted small" style="margin:0">Anniversaries, memorials, etc.</p></div>{% endif %}
   <details class="disclose"><summary>Add a date</summary>
     <div class="disclose-body">
       <form method="post" action="/households/{{ h.id }}/dates/new" class="form">

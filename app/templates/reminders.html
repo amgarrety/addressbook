@@ -56,7 +56,7 @@
 <section class="panel">
   <div class="panel-head"><h2>{{ ui.icon('calendar') }}Calendar subscriptions</h2></div>
   <div class="panel-body form">
-    <p class="small muted" style="margin:0">Add these to Apple Calendar, Google Calendar or Outlook. Each one becomes its own calendar with its own color. Treat the links like passwords.</p>
+    <p class="small muted" style="margin:0">Add to Apple Calendar, Google Calendar or Outlook. Each one becomes its own calendar.</p>
     {% for label, url in feeds %}
     <div class="field"><label>{{ label }}</label><input readonly value="{{ url }}" onclick="this.select()"></div>
     {% endfor %}

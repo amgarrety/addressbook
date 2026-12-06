@@ -235,7 +235,7 @@ async def setup_password(request: Request):
         u = db.execute("SELECT * FROM users WHERE id = ?", (request.session.get("setup_uid"),)).fetchone()
         if not u or has_password(u):   # someone else got there first, or it was set meanwhile
             request.session.clear()
-            return go("/login", request, "That account already has a password. Sign in with it.", error=True)
+            return go("/login", request, "That account already has a password.", error=True)
         problem = password_problem(form.get("new", ""), form.get("again", ""))
         if problem:
             return go("/login/setup", request, problem, error=True)
@@ -366,16 +366,24 @@ async def household_new(request: Request):
                        force=form.get("usps_pending") == "1")
         for gid in form.getlist("groups"):
             db.execute("INSERT OR IGNORE INTO group_members VALUES (?, ?)", (int(gid), hid))
-        added = 0
+        people = pets = 0
+        types = form.getlist("person_type")
         for i, (first, last) in enumerate(zip(form.getlist("person_first"), form.getlist("person_last"))):
             first, last = " ".join(str(first).split()), " ".join(str(last).split())
-            if first:
-                db.execute("INSERT INTO members(household_id, kind, first_name, last_name, sort_order) "
-                           "VALUES (?, 'person', ?, ?, ?)", (hid, first, last or None, i))
-                added += 1
-    return go(f"/households/{hid}", request,
-              f"Household added with {added} {'person' if added == 1 else 'people'}. Add birthdays and pets below."
-              if added else "Household added. Add people and pets below.")
+            kind = types[i] if i < len(types) and types[i] in ("adult", "child", "pet") else "adult"
+            if not first:
+                continue
+            if kind == "pet":
+                db.execute("INSERT INTO members(household_id, kind, first_name, sort_order) VALUES (?, 'pet', ?, ?)",
+                           (hid, first, i))
+                pets += 1
+            else:
+                db.execute("INSERT INTO members(household_id, kind, first_name, last_name, age_group, sort_order) "
+                           "VALUES (?, 'person', ?, ?, ?, ?)", (hid, first, last or None, kind, i))
+                people += 1
+    who = " and ".join(x for x in (f"{people} {'person' if people == 1 else 'people'}" if people else "",
+                                   f"{pets} pet{'s' if pets != 1 else ''}" if pets else "") if x)
+    return go(f"/households/{hid}", request, f"Household added with {who}." if who else "Household added.")
 
 
 @app.get("/households/{hid}", response_class=HTMLResponse)
@@ -863,7 +871,7 @@ async def import_upload(request: Request):
         return go("/import", request, "Choose a contacts file first.", error=True)
     data = await f.read(MAX_UPLOAD + 1)
     if len(data) > MAX_UPLOAD:
-        return go("/import", request, "That file is over 15 MB. Export fewer contacts at a time.", error=True)
+        return go("/import", request, "The chosen file is over 15 MB.", error=True)
     try:
         contacts = importer.parse_file(f.filename or "", data)
     except Exception:

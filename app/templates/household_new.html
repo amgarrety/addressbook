@@ -3,34 +3,55 @@
 {% block title %}Add household{% endblock %}
 {% block content %}
 <a class="back" href="/households">{{ ui.icon('back', 'i-sm') }}Households</a>
-<div class="page-head"><div><h1>Add household</h1><p>Scan or paste a label to fill this in, or type it.</p></div></div>
+<div class="page-head"><div><h1>Add household</h1></div></div>
 <form method="post" class="form">
+  <section class="panel">
+    <div class="panel-body form">
+      <p class="small muted" style="margin:0">Scan an envelope or return label to fill in the household name, people and address below.</p>
+      {{ ui.address_capture(scan=True, paste=False, scan_label='Scan an envelope') }}
+    </div>
+  </section>
+
   <section class="panel"><div class="panel-body form">
     <div class="field"><label for="name">Household name</label>
-      <input id="name" name="name" required placeholder="Carter, Dan & Emily" autofocus>
+      <input id="name" name="name" required placeholder="Carter, Dan & Emily">
       <span class="hint">How it's sorted and searched. Last name first works well.</span></div>
     <div class="field"><label for="mailing_name">Name on envelope <span class="hint">optional</span></label>
       <input id="mailing_name" name="mailing_name" class="envelope" placeholder="The Carter Family"></div>
   </div></section>
 
   <section class="panel">
-    <div class="panel-head"><h2>Current address</h2></div>
-    <div class="panel-body form">{{ ui.address_capture() }}{{ ui.address_fields() }}</div>
+    <div class="panel-head"><h2>People and pets</h2></div>
+    <div class="panel-body form">
+      <template data-person-template>
+        <div class="person-row" data-person>
+          <div class="field"><select name="person_type" aria-label="Adult, child or pet">
+            <option value="adult">Adult</option><option value="child">Child</option><option value="pet">Pet</option></select></div>
+          <div class="field"><input name="person_first" autocomplete="off" aria-label="First name" placeholder="First name"></div>
+          <div class="field"><input name="person_last" autocomplete="off" aria-label="Last name" placeholder="Last name"></div>
+          <button type="button" class="icon-btn" data-person-remove aria-label="Remove">{{ ui.icon('x', 'i-sm') }}</button>
+        </div>
+      </template>
+      <div data-people>
+        <div class="person-row" data-person>
+          <div class="field"><select name="person_type" aria-label="Adult, child or pet">
+            <option value="adult">Adult</option><option value="child">Child</option><option value="pet">Pet</option></select></div>
+          <div class="field"><input name="person_first" autocomplete="off" aria-label="First name" placeholder="First name"></div>
+          <div class="field"><input name="person_last" autocomplete="off" aria-label="Last name" placeholder="Last name"></div>
+          <button type="button" class="icon-btn" data-person-remove aria-label="Remove">{{ ui.icon('x', 'i-sm') }}</button>
+        </div>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn btn-quiet btn-sm" data-person-add="adult">{{ ui.icon('plus', 'i-sm') }}Add a person</button>
+        <button type="button" class="btn btn-quiet btn-sm" data-person-add="pet">{{ ui.icon('plus', 'i-sm') }}Add a pet</button>
+      </div>
+      <p class="small muted" style="margin:0">Birthdays, contact details and more can be added after saving.</p>
+    </div>
   </section>
 
   <section class="panel">
-    <div class="panel-head"><h2>People</h2></div>
-    <div class="panel-body form">
-      <p class="small muted" style="margin:0">Filled in from a scanned label when it names them. Birthdays, pets and more can be added after saving.</p>
-      <div data-people>
-        <div class="field-row person-row" data-person>
-          <div class="field"><label>First name</label><input name="person_first" autocomplete="off"></div>
-          <div class="field"><label>Last name</label><input name="person_last" autocomplete="off"></div>
-          <button type="button" class="icon-btn" data-person-remove aria-label="Remove this person">{{ ui.icon('x', 'i-sm') }}</button>
-        </div>
-      </div>
-      <button type="button" class="btn btn-quiet btn-sm" data-person-add>{{ ui.icon('plus', 'i-sm') }}Add another person</button>
-    </div>
+    <div class="panel-head"><h2>Current address</h2></div>
+    <div class="panel-body form">{{ ui.address_capture(scan=False, paste=True) }}{{ ui.address_fields() }}</div>
   </section>
 
   {% if groups %}

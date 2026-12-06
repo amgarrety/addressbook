@@ -72,7 +72,7 @@
         <div class="field"><label for="gd">Description</label><input id="gd" name="description" value="{{ g.description or '' }}"></div>
         <div class="actions"><button class="btn btn-primary">Save group</button></div>
       </form>
-      <form method="post" action="/groups/{{ g.id }}/delete" onsubmit="return confirm('Delete {{ g.name }}? The households stay.')">
+      <form method="post" action="/groups/{{ g.id }}/delete" onsubmit="return confirm('Delete {{ g.name }}? This only deletes the group, not the households within.')">
         <p class="small muted">Deleting the group keeps every household in it.</p>
         <button class="btn btn-danger">Delete group</button></form>
     </div>

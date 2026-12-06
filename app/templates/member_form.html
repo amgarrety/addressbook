@@ -36,7 +36,7 @@
         <option value="adult" {{ 'selected' if m and m.age_group == 'adult' }}>Adult</option>
         <option value="child" {{ 'selected' if m and m.age_group == 'child' }}>Child</option>
       </select></div>
-    <div class="field" id="other-names"><span class="label">Other names <span class="hint">maiden or earlier married names, searchable</span></span>
+    <div class="field" id="other-names"><span class="label">Other names <span class="hint">maiden or earlier married names</span></span>
       {% set names = other_names(m) if m else [] %}
       {% for n in (names or ['']) %}<input name="other_names" value="{{ n }}" aria-label="Other name" autocomplete="off" style="margin-bottom: var(--s2)">{% endfor %}
       <button type="button" class="btn btn-quiet btn-sm" id="add-name">{{ ui.icon('plus', 'i-sm') }}Add another name</button></div>
@@ -58,7 +58,7 @@
     <div class="field"><label for="nt">Notes</label><textarea id="nt" name="notes" rows="2" placeholder="{{ 'Gift ideas, allergies, how you know them' if not is_pet }}">{{ m.notes or '' if m }}</textarea></div>
   {% if not m %}
     <label class="check"><input type="checkbox" name="past" value="1" id="past" {{ 'checked' if past }}
-      onchange="document.getElementById('past-fields').hidden = !this.checked"> {{ 'This pet is' if is_pet else 'This person is' }} no longer in the household <span class="hint">for the record</span></label>
+      onchange="document.getElementById('past-fields').hidden = !this.checked"> This person or pet is no longer in the household <span class="hint">for the record</span></label>
     <div class="field-row" id="past-fields" {{ '' if past else 'hidden' }}>
       <div class="field"><label for="pr">Reason</label><select id="pr" name="reason">
         {% if is_pet %}<option>Passed away</option><option>Rehomed</option>

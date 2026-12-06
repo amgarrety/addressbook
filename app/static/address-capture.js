@@ -11,39 +11,53 @@
   }
   const untouched = (el) => !el.value.trim() || el.value === el.dataset.auto;
 
-  // People named on the label go into the People rows of the new-household form. A new reading replaces
-  // the rows an earlier one filled, unless someone has typed in any of them.
+  // People named on the label go into the People and pets rows of the new-household form. A new reading
+  // replaces the people rows an earlier one filled, unless someone has typed in any of them. Pets typed in
+  // by hand are kept.
   function fillPeople(form, people) {
     const list = form.querySelector("[data-people]");
     if (!list) return;
     const rows = [...list.querySelectorAll("[data-person]")];
-    if (!rows.every((r) => [...r.querySelectorAll("input")].every(untouched))) return;
-    rows.slice(1).forEach((r) => r.remove());
-    rows[0].querySelectorAll("input").forEach((i) => autoSet(i, ""));
-    people.forEach((p, i) => {
-      const row = i === 0 ? rows[0] : addPerson(list);
+    const filledByScan = rows.filter((r) => r.querySelector("select").value !== "pet");
+    if (!filledByScan.every((r) => [...r.querySelectorAll("input")].every(untouched))) return;
+    const firstPet = rows.find((r) => !filledByScan.includes(r)) || null;
+    // keep Adult / Child as chosen for anyone still named after the re-read
+    const chosen = Object.fromEntries(filledByScan.map((r) => [r.querySelector("input").value.trim().toLowerCase(), r.querySelector("select").value]));
+    filledByScan.forEach((r) => r.remove());
+    people.forEach((p) => {
+      const row = addRow(list, chosen[(p.first || "").toLowerCase()] || "adult", firstPet);
       const [first, last] = row.querySelectorAll("input");
       autoSet(first, [p.first, p.middle].filter(Boolean).join(" "));
       autoSet(last, p.last || "");
     });
+    if (!list.querySelector("[data-person]")) addRow(list, "adult");
   }
 
-  function addPerson(list) {
-    const row = list.querySelector("[data-person]").cloneNode(true);
-    row.querySelectorAll("input").forEach((i) => { i.value = ""; delete i.dataset.auto; i.classList.remove("is-filled"); });
-    list.append(row);
+  // A row for one person or pet, made from the page's template. Pets have no last name.
+  function addRow(list, type, before = null) {
+    const tpl = document.querySelector("template[data-person-template]");
+    const row = tpl.content.firstElementChild.cloneNode(true);
+    row.querySelector("select").value = type;
+    setType(row);
+    list.insertBefore(row, before);
     return row;
+  }
+  function setType(row) {
+    const pet = row.querySelector("select").value === "pet";
+    const last = row.querySelectorAll("input")[1];
+    last.hidden = pet;
+    last.closest(".field").classList.toggle("is-hidden", pet);
+    row.querySelectorAll("input")[0].placeholder = pet ? "Pet's name" : "First name";
   }
 
   document.querySelectorAll("[data-people]").forEach((list) => {
-    const add = list.parentElement.querySelector("[data-person-add]");
-    if (add) add.addEventListener("click", () => addPerson(list).querySelector("input").focus());
+    list.querySelectorAll("[data-person]").forEach(setType);
+    document.querySelectorAll("[data-person-add]").forEach((b) =>
+      b.addEventListener("click", () => addRow(list, b.dataset.personAdd).querySelector("input").focus()));
+    list.addEventListener("change", (e) => { if (e.target.matches("select")) setType(e.target.closest("[data-person]")); });
     list.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-person-remove]");
-      if (!btn) return;
-      const rows = list.querySelectorAll("[data-person]");
-      if (rows.length > 1) btn.closest("[data-person]").remove();
-      else btn.closest("[data-person]").querySelectorAll("input").forEach((i) => { i.value = ""; i.classList.remove("is-filled"); });
+      if (btn) btn.closest("[data-person]").remove();
     });
   });
 
@@ -166,8 +180,8 @@
     const status = box.querySelector("[data-capture-status]");
     const photo = box.querySelector("[data-capture-photo]");
 
-    const open = () => { pane.hidden = false; toggle.setAttribute("aria-expanded", "true"); };
-    toggle.addEventListener("click", () => {
+    const open = () => { pane.hidden = false; if (toggle) toggle.setAttribute("aria-expanded", "true"); };
+    if (toggle) toggle.addEventListener("click", () => {
       pane.hidden = !pane.hidden;
       toggle.setAttribute("aria-expanded", String(!pane.hidden));
       if (!pane.hidden) text.focus();
@@ -180,7 +194,7 @@
       catch (e) { status.textContent = e.message; status.classList.add("text-warn"); }
     });
 
-    photo.addEventListener("change", async () => {
+    if (photo) photo.addEventListener("change", async () => {
       const file = photo.files[0];
       if (!file) return;
       status.classList.remove("text-warn");

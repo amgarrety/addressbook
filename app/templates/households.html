@@ -36,7 +36,7 @@
     </a></li>
   {% endfor %}
   </ul>
-  {% elif q %}{{ ui.empty('No one matches “' ~ q ~ '”. Search covers names, other names, streets and cities.') }}
+  {% elif q %}{{ ui.empty('No matches for “' ~ q ~ '”. Search looks for names, streets and cities.') }}
   {% elif archived %}{{ ui.empty('No archived households.') }}
   {% else %}{{ ui.empty('Start with one household, then add its people and pets.', '/households/new', 'Add household') }}{% endif %}
 </section>
