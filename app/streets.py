@@ -88,8 +88,10 @@ def similarity(a: str, b: str) -> float:
 def split_number(line1: str):
     m = re.match(r"^\s*(\d+)([A-Za-z]?)(?:\s*-\s*\d+)?\s+(.+)$", line1 or "")
     if not m:
-        return None, None
-    return int(m.group(1)), m.group(3)
+        return None, None, ""
+    unit = re.search(r"[\s,]+((apt|apartment|unit|ste|suite|fl|floor|lot|rm|room)\b.*|#\s*\w+.*)$", m.group(3), flags=re.I)
+    street = m.group(3)[:unit.start()] if unit else m.group(3)
+    return int(m.group(1)), street, (" " + unit.group(1).strip()) if unit else ""
 
 
 def correct(line1: str, postal_code: str, fetch: bool = True) -> dict:
@@ -101,7 +103,7 @@ def correct(line1: str, postal_code: str, fetch: bool = True) -> dict:
     'skip' (no house number + street to check). The first check in a county fetches its street list.
     """
     zip5 = (postal_code or "")[:5]
-    number, street = split_number(line1)
+    number, street, unit = split_number(line1)
     if not street or not re.fullmatch(r"\d{5}", zip5):
         return {"status": "skip"}
     status = ensure_zip(zip5) if fetch else "ready"
@@ -119,7 +121,7 @@ def correct(line1: str, postal_code: str, fetch: bool = True) -> dict:
     scored.sort(key=lambda x: -x[0])
     best_score, best = scored[0]
     runner_up = scored[1][0] if len(scored) > 1 else 0.0
-    nice = lambda r: f"{number} {pretty(r['name'])}" if number is not None else pretty(r["name"])
+    nice = lambda r: (f"{number} {pretty(r['name'])}" if number is not None else pretty(r["name"])) + unit
     suggestions = [{"line1": nice(r), "score": s} for s, r in scored[:3] if s >= 0.6]
     in_range = number is not None and best["lo"] is not None and best["lo"] <= number <= best["hi"]
     out = {"original": line1, "suggestions": suggestions, "in_range": in_range}

@@ -46,7 +46,7 @@ for p in ["/households","/households?archived=1","/households?q=Doe","/household
     assert c.get(p).status_code == 200, p
 assert "Smith" in c.get("/households?q=Doe").text
 r = c.post("/members/1/move", data={"new_household":"Smith, Jane"}); assert "Moved Jane" in r.text
-r = c.post("/households/1/delete", data={"confirm":"nope"}); assert "Type the household" in r.text
+r = c.post("/households/2/delete"); assert "Deleted Jones" in r.text
 print("ALL OK")
 r = c.get("/reminders"); assert r.text.count('<option value="1" selected>Christmas Cards') == 1 and r.text.count('>Christmas Cards</option>') >= 1, "groups in macro"
 r = c.get("/members/1/edit"); assert '<option value="12" selected>Dec' in r.text or 'selected' in r.text

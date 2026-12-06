@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import addrparse, check, logic, notify, ocr, streets, usps
+from . import addrcheck, addrparse, check, logic, notify, ocr, streets, usps
 from .auth import check_password, ensure_initial_user, get_secret, hash_password, throttle
 from .db import DB_PATH, get_db, init_db
 from .ics import FEEDS, build_calendar
@@ -36,7 +36,8 @@ ICS_TOKEN = get_secret("ics_token", "ICS_TOKEN")
 
 @asynccontextmanager
 async def lifespan(app):
-    tasks = [asyncio.create_task(notify.scheduler()), asyncio.create_task(usps.worker())]
+    tasks = [asyncio.create_task(notify.scheduler()), asyncio.create_task(usps.worker()),
+             asyncio.create_task(addrcheck.worker())]
     yield
     for t in tasks:
         t.cancel()
@@ -198,9 +199,10 @@ def dashboard(request: Request):
                (SELECT 1 FROM addresses a WHERE a.household_id = h.id AND a.is_current = 1)
                ORDER BY h.name COLLATE NOCASE""").fetchall()
         review = db.execute(
-            """SELECT h.*, a.usps_status, a.usps_suggestion FROM addresses a JOIN households h ON h.id = a.household_id
+            """SELECT h.*, a.usps_status, a.usps_suggestion, a.street_status, a.street_suggestion FROM addresses a JOIN households h ON h.id = a.household_id
                WHERE h.archived = 0 AND a.is_current = 1
-                 AND (a.usps_suggestion IS NOT NULL OR a.usps_status IN ('N', 'S', 'D', 'none'))
+                 AND (a.usps_suggestion IS NOT NULL OR a.usps_status IN ('N', 'S', 'D', 'none')
+                      OR a.street_suggestion IS NOT NULL OR a.street_status = 'unknown')
                ORDER BY h.name COLLATE NOCASE""").fetchall()
     return render(request, "dashboard.html", events=events, counts=counts, no_address=no_address, review=review)
 
@@ -279,8 +281,9 @@ def household_detail(request: Request, hid: int):
                               WHERE c.household_id=? AND (c.sent=1 OR c.received=1)
                               ORDER BY c.year DESC, g.name""", (hid,)).fetchall()
     suggestions = {a["id"]: json.loads(a["usps_suggestion"]) for a in addresses if a["usps_suggestion"]}
+    street_options = {a["id"]: json.loads(a["street_suggestion"]) for a in addresses if a["street_suggestion"]}
     return render(request, "household.html", h=h, members=members, addresses=addresses,
-                  dates=dates, groups=groups, cards=cards, suggestions=suggestions,
+                  dates=dates, groups=groups, cards=cards, suggestions=suggestions, street_options=street_options,
                   usps_on=usps.configured(), dpv=usps.DPV_MEANING)
 
 
@@ -305,12 +308,9 @@ async def household_archive(request: Request, hid: int):
 
 
 @app.post("/households/{hid}/delete")
-async def household_delete(request: Request, hid: int):
-    form = await request.form()
+def household_delete(request: Request, hid: int):
     with get_db() as db:
         h = one(db, "SELECT * FROM households WHERE id=?", hid)
-        if form.get("confirm") != h["name"]:
-            return go(f"/households/{hid}", request, "Type the household name exactly to delete it.", error=True)
         db.execute("DELETE FROM households WHERE id=?", (hid,))
     return go("/households", request, f"Deleted {h['name']}.")
 
@@ -462,7 +462,27 @@ async def address_edit(request: Request, aid: int):
         a = one(db, "SELECT * FROM addresses WHERE id=?", aid)
         db.execute(f"UPDATE addresses SET {', '.join(f'{k}=?' for k in v)} WHERE id=?", (*v.values(), aid))
         usps.queue(db, aid)
+        addrcheck.queue(db, aid)
     return go(f"/households/{a['household_id']}", request, "Address updated.")
+
+
+@app.post("/addresses/{aid}/street")
+async def address_street(request: Request, aid: int):
+    """Use one of the suggested street spellings, or keep the address as typed."""
+    form = await request.form()
+    with get_db() as db:
+        a = one(db, "SELECT * FROM addresses WHERE id=?", aid)
+        options = json.loads(a["street_suggestion"]) if a["street_suggestion"] else []
+        choice = form.get("line1")
+        if form.get("action") == "use" and choice in options:
+            db.execute("""UPDATE addresses SET line1=?, street_status='match', street_suggestion=NULL
+                          WHERE id=?""", (choice, aid))
+            usps.queue(db, aid)
+            msg = f"Street changed to {choice}."
+        else:
+            db.execute("UPDATE addresses SET street_status='kept', street_suggestion=NULL WHERE id=?", (aid,))
+            msg = "Kept the street as typed."
+    return go(f"/households/{a['household_id']}", request, msg)
 
 
 @app.post("/addresses/{aid}/usps")

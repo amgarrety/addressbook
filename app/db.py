@@ -159,6 +159,9 @@ MIGRATIONS = {
         "usps_checked_at": "TEXT",
         "usps_suggestion": "TEXT",   # JSON of USPS-standardized fields when they differ from what's saved
         "usps_queued": "INTEGER DEFAULT 0",
+        "street_status": "TEXT",     # streets.correct() status for the saved line1, NULL = not checked yet
+        "street_suggestion": "TEXT", # JSON list of suggested line1 values, NULL when none or dismissed
+        "street_queued": "INTEGER DEFAULT 1",
     },
 }
 
