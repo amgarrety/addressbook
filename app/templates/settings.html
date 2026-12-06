@@ -72,7 +72,18 @@
       <span>{{ usps_queued }} waiting</span>
       <span>{{ usps_used }} of {{ usps_limit }} lookups used this hour</span>
     </div>
-    <form method="post" action="/settings/usps/check-all"><button class="btn">Check all addresses</button></form>
+    <div class="actions">
+      {% if usps_queued %}
+      <form method="post" action="/settings/usps/stop" onsubmit="return confirm('Stop checking the {{ usps_queued }} waiting address{{ 'es' if usps_queued != 1 }}?')">
+        <button class="btn">{{ ui.icon('x', 'i-sm') }}Stop checking</button></form>
+      {% endif %}
+      <form method="post" action="/settings/usps/check-all"><button class="btn">Check all addresses</button></form>
+    </div>
+    <form method="post" action="/settings/usps/auto" class="inline">
+      <input type="hidden" name="on" value="{{ 0 if usps_auto else 1 }}">
+      <p class="small muted" style="margin:0">{{ 'New and changed addresses are checked automatically.' if usps_auto else 'Automatic checks are off: new and changed addresses aren’t sent to USPS until you check them.' }}
+        <button class="btn btn-quiet btn-sm">{{ 'Turn off' if usps_auto else 'Turn on' }}</button></p>
+    </form>
   {% else %}
     <p class="small muted" style="margin:0">Off. Create a free app at developers.usps.com, then set <code>USPS_CLIENT_ID</code> and <code>USPS_CLIENT_SECRET</code> on the server and restart.</p>
   {% endif %}

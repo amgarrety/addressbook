@@ -15,7 +15,7 @@ from datetime import datetime
 import httpx
 
 from .addrparse import nice_case
-from .db import get_db
+from .db import get_db, meta_get, meta_set
 
 log = logging.getLogger("people.usps")
 
@@ -185,8 +185,27 @@ def check_saved(address_id: int, background: bool = True) -> str:
     return res["status"]
 
 
-def queue(db, address_id: int):
-    if configured():
+def auto_on(db=None) -> bool:
+    """Whether new and changed addresses are sent to USPS without being asked."""
+    if db is None:
+        with get_db() as db:
+            return meta_get(db, "usps_auto", "1") == "1"
+    return meta_get(db, "usps_auto", "1") == "1"
+
+
+def set_auto(db, on: bool):
+    meta_set(db, "usps_auto", "1" if on else "0")
+
+
+def stop(db) -> int:
+    """Empty the waiting list. A lookup already on its way to USPS (about a second) still finishes."""
+    return db.execute("UPDATE addresses SET usps_queued = 0 WHERE usps_queued = 1").rowcount
+
+
+def queue(db, address_id: int, force: bool = False):
+    """Line an address up for the background check: always when asked for (force), otherwise only while
+    automatic checking is on."""
+    if configured() and (force or auto_on(db)):
         db.execute("UPDATE addresses SET usps_queued = 1, usps_status = NULL, usps_suggestion = NULL WHERE id = ?",
                    (address_id,))
 

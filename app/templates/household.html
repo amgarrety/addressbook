@@ -73,6 +73,8 @@
     {% if usps_on %}
     <div class="verify">
       {% if a.usps_queued %}<span class="badge">{{ ui.icon('history', 'i-sm') }}Waiting for USPS check</span>
+      <form method="post" action="/addresses/{{ a.id }}/usps" class="inline"><input type="hidden" name="action" value="cancel">
+        <button class="btn btn-quiet btn-sm">Cancel</button></form>
       {% elif a.usps_status == 'Y' and not suggestions.get(a.id) %}<span class="badge badge-ok">{{ ui.icon('check', 'i-sm') }}USPS confirmed</span>
       {% elif a.usps_status in ('N', 'S', 'D') %}<p class="text-warn small">{{ ui.icon('alert', 'i-sm') }} {{ dpv[a.usps_status] }}</p>
       {% elif a.usps_status == 'none' %}<p class="text-warn small">{{ ui.icon('alert', 'i-sm') }} USPS couldn't find this address. Check the street and ZIP.</p>

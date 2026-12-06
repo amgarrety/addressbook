@@ -104,4 +104,23 @@ r = c.post("/api/parse-address", data={"text": "TONY RUSSO\n1907 ORCHNRD LN\nLAN
 print("chain:", r["street_check"]["status"], "->", r["line1"], r["postal_code"], r["usps"]["status"])
 assert (r["street_check"]["status"], r["line1"], r["postal_code"], r["usps"]["status"]) == ("corrected", "1907 Orchard Ln", "17601-4123", "Y")
 assert any("Street corrected" in n["text"] for n in r["notes"])
+# 6. Stopping: per address, the whole waiting list, and turning automatic checks off
+c.post("/addresses/1/edit", data={"line1": "1907 Orchard Ln", "city": "Lancaster", "state": "PA", "postal_code": "17601"})
+assert "Cancel</button>" in c.get("/households/1").text
+r = c.post("/addresses/1/usps", data={"action": "cancel"})
+assert "off the USPS waiting list" in r.text
+with get_db() as db:
+    assert db.execute("SELECT usps_queued FROM addresses WHERE id=1").fetchone()[0] == 0
+    usps.queue_all(db); n = db.execute("SELECT COUNT(*) FROM addresses WHERE usps_queued=1").fetchone()[0]
+assert n and "Stop checking" in c.get("/settings").text
+r = c.post("/settings/usps/stop"); assert f"{n} address" in r.text and "taken off the waiting list" in r.text, r.text[:200]
+assert usps.queued_count() == 0 and "Stop checking" not in c.get("/settings").text
+r = c.post("/settings/usps/auto", data={"on": "0"}); assert "Automatic USPS checks are off" in r.text and "Turn on" in r.text
+c.post("/addresses/1/edit", data={"line1": "1907 Orchard Lane", "city": "Lancaster", "state": "PA", "postal_code": "17601"})
+assert usps.queued_count() == 0                       # not queued while automatic checks are off
+assert "Check with USPS" in c.get("/households/1").text
+c.post("/settings/usps/auto", data={"on": "1"})
+c.post("/addresses/1/edit", data={"line1": "1907 Orchard Ln", "city": "Lancaster", "state": "PA", "postal_code": "17601"})
+assert usps.queued_count() == 1
+print("stop and auto toggle OK")
 print("USPS TESTS PASS")

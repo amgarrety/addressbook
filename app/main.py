@@ -592,7 +592,11 @@ async def address_usps(request: Request, aid: int):
                if status == "rate-limited" else "Checked with USPS.")
         if status == "rate-limited":
             with get_db() as db:
-                usps.queue(db, aid)
+                usps.queue(db, aid, force=True)
+    elif action == "cancel":
+        with get_db() as db:
+            db.execute("UPDATE addresses SET usps_queued=0 WHERE id=?", (aid,))
+        msg = "Took this address off the USPS waiting list."
     return go(f"/households/{a['household_id']}", request, msg)
 
 
@@ -1054,9 +1058,26 @@ def settings_page(request: Request):
     base_url = BASE_URL or str(request.base_url).rstrip("/")
     return render(request, "settings.html", users=users, base_url=base_url, import_count=import_count, dupes=dupes,
                   street_counties=streets.stored_counties(),
-                  usps_on=usps.configured(), usps_queued=usps.queued_count(), usps_used=usps.limiter.used(),
+                  usps_on=usps.configured(), usps_queued=usps.queued_count(), usps_auto=usps.auto_on(), usps_used=usps.limiter.used(),
                   usps_limit=usps.HOURLY_LIMIT, status_counts=status_counts)
 
+
+
+@app.post("/settings/usps/stop")
+def usps_stop(request: Request):
+    with get_db() as db:
+        n = usps.stop(db)
+    return go("/settings", request, f"Stopped. {n} address{'es' if n != 1 else ''} taken off the waiting list."
+              if n else "Nothing was waiting.")
+
+
+@app.post("/settings/usps/auto")
+async def usps_auto(request: Request):
+    on = (await request.form()).get("on") == "1"
+    with get_db() as db:
+        usps.set_auto(db, on)
+    return go("/settings", request, "New and changed addresses will be checked with USPS automatically." if on
+              else "Automatic USPS checks are off. You can still check an address from its household page.")
 
 
 @app.post("/settings/usps/check-all")
