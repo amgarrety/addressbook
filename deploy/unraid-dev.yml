@@ -2,7 +2,7 @@
 #   people-dev-sync pulls the repo every 60 seconds into /mnt/user/appdata/people-dev-src.
 #   people-dev runs that code with --reload: Python changes restart the app; templates and CSS apply on refresh.
 # Rebuild this stack only when requirements.txt or the Dockerfile change.
-# No USPS, ntfy or webhook settings here on purpose: dev must not send alerts or use the USPS hourly quota.
+# No Google key, ntfy or webhook settings here on purpose: dev must not send alerts or use the Google monthly allowance.
 services:
   people-dev:
     build: /mnt/user/appdata/people-dev-src

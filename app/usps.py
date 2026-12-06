@@ -1,13 +1,9 @@
-"""Confirm an address exists and get its USPS standard form with ZIP+4.
+"""Confirm an address exists and get its USPS standard form with ZIP+4, through Google's Address
+Validation API in USPS CASS mode (set GOOGLE_MAPS_API_KEY; 5,000 free requests a month).
 
-Two providers give the same answer (a USPS DPV code):
-- Google Address Validation API in USPS CASS mode, when GOOGLE_MAPS_API_KEY is set (5,000 free a month).
-- USPS Addresses API v3, when USPS_CLIENT_ID / USPS_CLIENT_SECRET are set. Since August 2026 USPS requires
-  a signed Addresses API license, and new apps get 60 requests an hour.
-Google wins when both are set; ADDRESS_PROVIDER=usps or =google overrides that.
-
-Every call goes through one limiter, results are cached, and the background checker only uses what
-scans leave unused.
+The module keeps the name "usps" because the answer is USPS data (DPV codes Y/D/S/N) and the database
+columns are named after it. Every call goes through one limiter, results are cached, and the background
+checker only uses what scans leave unused.
 """
 import asyncio
 import json
@@ -26,36 +22,20 @@ from .db import get_db, meta_get, meta_set
 
 log = logging.getLogger("people.usps")
 
-CLIENT_ID = os.environ.get("USPS_CLIENT_ID")
-CLIENT_SECRET = os.environ.get("USPS_CLIENT_SECRET")
-API_BASE = os.environ.get("USPS_API_BASE", "https://apis.usps.com").rstrip("/")
-
-
-def _provider() -> str | None:
-    want = os.environ.get("ADDRESS_PROVIDER", "").lower()
-    usps_ok, google_ok = bool(CLIENT_ID and CLIENT_SECRET), google_addr.configured()
-    if want == "usps" and usps_ok:
-        return "usps"
-    if want == "google" and google_ok:
-        return "google"
-    return "google" if google_ok else ("usps" if usps_ok else None)
-
-
-PROVIDER = _provider()
-HOURLY_LIMIT = int(os.environ.get("USPS_HOURLY_LIMIT", "600" if PROVIDER == "google" else "60"))
+HOURLY_LIMIT = int(os.environ.get("ADDRESS_HOURLY_LIMIT", "600"))
 BACKGROUND_SHARE = 0.75  # the background checker stops at 75% of the hourly limit; scans get the rest
-KEEP_UPPERCASE = os.environ.get("USPS_UPPERCASE", "0") == "1"  # USPS returns capitals; default is to tidy them
+KEEP_UPPERCASE = os.environ.get("USPS_UPPERCASE", "0") == "1"  # USPS data comes in capitals; default is to tidy them
 
 DPV_MEANING = {
-    "Y": "USPS confirmed this address.",
-    "D": "USPS found the building, but it needs an apartment or unit number.",
-    "S": "USPS found the building, but not this apartment or unit number.",
-    "N": "USPS found the street, but not this house number.",
+    "Y": "Verified: the post office delivers to this address.",
+    "D": "The building was found, but it needs an apartment or unit number.",
+    "S": "The building was found, but not this apartment or unit number.",
+    "N": "The street was found, but not this house number.",
 }
 
 
 def configured() -> bool:
-    return PROVIDER is not None
+    return google_addr.configured()
 
 
 class RateLimited(Exception):
@@ -84,24 +64,10 @@ class _Limiter:
 
 
 limiter = _Limiter()
-_token = {"value": None, "expires": 0.0}
 
 
 def _client() -> httpx.Client:
     return httpx.Client(timeout=15)
-
-
-def _get_token(client: httpx.Client) -> str:
-    if _token["value"] and time.time() < _token["expires"] - 60:
-        return _token["value"]
-    r = client.post(f"{API_BASE}/oauth2/v3/token", json={
-        "client_id": CLIENT_ID, "client_secret": CLIENT_SECRET, "grant_type": "client_credentials"})
-    if r.status_code != 200:
-        raise USPSError(f"USPS sign-in failed ({r.status_code}). Check USPS_CLIENT_ID and USPS_CLIENT_SECRET.")
-    body = r.json()
-    _token["value"] = body["access_token"]
-    _token["expires"] = time.time() + float(body.get("expires_in", 3600))
-    return _token["value"]
 
 
 def _key(f: dict) -> str:
@@ -115,72 +81,19 @@ def _tidy(s: str) -> str:
 
 def lookup(fields: dict, background: bool = False, client: httpx.Client | None = None) -> dict:
     """Returns {status, message, fields?}. status is a DPV code (Y/D/S/N), 'none' or 'error'.
-    Raises RateLimited when the hourly budget is used up (nothing is cached in that case)."""
+    Raises RateLimited when the hourly or monthly budget is used up (nothing is cached in that case)."""
     if not configured():
-        return {"status": "off", "message": "USPS checking isn't set up."}
+        return {"status": "off", "message": "Address verification isn't set up."}
     key = _key(fields)
     with get_db() as db:
         row = db.execute("SELECT response FROM usps_cache WHERE key = ?", (key,)).fetchone()
     if row:
         return json.loads(row["response"])
-
     zip5 = (fields.get("postal_code") or "")[:5]
-    params = {"streetAddress": fields.get("line1") or "", "state": (fields.get("state") or "").upper()[:2]}
-    if fields.get("line2"):
-        params["secondaryAddress"] = fields["line2"]
-    if fields.get("city"):
-        params["city"] = fields["city"]
-    if re.fullmatch(r"\d{5}", zip5):
-        params["ZIPCode"] = zip5
-    if not params["streetAddress"] or not (params["state"] or "ZIPCode" in params):
+    if not fields.get("line1") or not ((fields.get("state") or "").strip() or re.fullmatch(r"\d{5}", zip5)):
         return {"status": "error", "message": "Needs at least a street and a state or ZIP to check."}
 
     limiter.take(background)
-    if PROVIDER == "google":
-        result = _lookup_google(fields, client)
-        if result["status"] != "error":
-            with get_db() as db:
-                db.execute("INSERT OR REPLACE INTO usps_cache(key, response) VALUES (?, ?)",
-                           (key, json.dumps(result)))
-        return result
-    own = client is None
-    client = client or _client()
-    try:
-        token = _get_token(client)
-        r = client.get(f"{API_BASE}/addresses/v3/address", params=params,
-                       headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
-    except httpx.HTTPError as e:
-        raise USPSError(f"Couldn't reach USPS: {e.__class__.__name__}")
-    finally:
-        if own:
-            client.close()
-
-    if r.status_code == 429:
-        raise RateLimited()
-    if r.status_code in (400, 404):
-        result = {"status": "none", "message": "USPS couldn't find this address."}
-    elif r.status_code != 200:
-        raise USPSError(f"USPS returned an error ({r.status_code}). Try again later.")
-    else:
-        body = r.json()
-        a, info = body.get("address", {}), body.get("additionalInfo", {})
-        dpv = info.get("DPVConfirmation") or "none"
-        z = a.get("ZIPCode", "")
-        std = {
-            "line1": _tidy(a.get("streetAddress", "")),
-            "line2": _tidy(a.get("secondaryAddress", "")),
-            "city": _tidy(a.get("city", "")),
-            "state": a.get("state", ""),
-            "postal_code": f"{z}-{a['ZIPPlus4']}" if z and a.get("ZIPPlus4") else z,
-        }
-        result = {"status": dpv, "message": DPV_MEANING.get(dpv, "USPS couldn't confirm this address."),
-                  "fields": std}
-    with get_db() as db:
-        db.execute("INSERT OR REPLACE INTO usps_cache(key, response) VALUES (?, ?)", (key, json.dumps(result)))
-    return result
-
-
-def _lookup_google(fields: dict, client: httpx.Client | None) -> dict:
     own = client is None
     client = client or _client()
     try:
@@ -198,12 +111,16 @@ def _lookup_google(fields: dict, client: httpx.Client | None) -> dict:
     if status != 200:
         raise USPSError(google_addr.error_text(status, body))
     res = google_addr.parse(body)
-    if res["status"] == "none":
-        return {"status": "none", "message": "USPS couldn't find this address."}
     if res["status"] == "error":
-        return res
-    std = {k: (v if k in ("state", "postal_code") else _tidy(v)) for k, v in res["fields"].items()}
-    return {"status": res["status"], "message": DPV_MEANING[res["status"]], "fields": std}
+        return res                     # not cached: worth trying again later
+    if res["status"] == "none":
+        result = {"status": "none", "message": "This address couldn't be found."}
+    else:
+        std = {k: (v if k in ("state", "postal_code") else _tidy(v)) for k, v in res["fields"].items()}
+        result = {"status": res["status"], "message": DPV_MEANING[res["status"]], "fields": std}
+    with get_db() as db:
+        db.execute("INSERT OR REPLACE INTO usps_cache(key, response) VALUES (?, ?)", (key, json.dumps(result)))
+    return result
 
 
 def differs(saved: dict, std: dict) -> bool:
@@ -226,7 +143,7 @@ def check_saved(address_id: int, background: bool = True) -> str:
     except RateLimited:
         return "rate-limited"
     except USPSError as e:
-        log.warning("USPS check failed for address %s: %s", address_id, e)
+        log.warning("Address check failed for address %s: %s", address_id, e)
         res = {"status": "error", "message": str(e)}
     suggestion = None
     if res.get("fields") and res["status"] in ("Y", "D", "S") and differs(saved, res["fields"]):
@@ -239,7 +156,7 @@ def check_saved(address_id: int, background: bool = True) -> str:
 
 
 def auto_on(db=None) -> bool:
-    """Whether new and changed addresses are sent to USPS without being asked."""
+    """Whether new and changed addresses are verified without being asked."""
     if db is None:
         with get_db() as db:
             return meta_get(db, "usps_auto", "1") == "1"
@@ -251,7 +168,7 @@ def set_auto(db, on: bool):
 
 
 def stop(db) -> int:
-    """Empty the waiting list. A lookup already on its way to USPS (about a second) still finishes."""
+    """Empty the waiting list. A lookup already sent (about a second) still finishes."""
     return db.execute("UPDATE addresses SET usps_queued = 0 WHERE usps_queued = 1").rowcount
 
 
@@ -276,15 +193,15 @@ def queued_count() -> int:
         return db.execute("SELECT COUNT(*) FROM addresses WHERE usps_queued = 1").fetchone()[0]
 
 
-async def worker(interval: float | None = None):
-    """One saved address at a time: every 75 seconds with USPS (48 an hour), every 5 seconds with Google.
-    Pauses whenever the hourly budget is short."""
+INTERVAL = 5.0  # seconds between background checks
+
+
+async def worker(interval: float = INTERVAL):
+    """One saved address at a time, pausing whenever the hourly budget is short."""
     if not configured():
-        log.info("No GOOGLE_MAPS_API_KEY or USPS_CLIENT_ID / USPS_CLIENT_SECRET set; address checking disabled")
+        log.info("GOOGLE_MAPS_API_KEY not set; address verification is off")
         return
-    if interval is None:
-        interval = 5.0 if PROVIDER == "google" else 75.0
-    log.info("Address checking uses %s", "Google Address Validation (USPS CASS)" if PROVIDER == "google" else "USPS")
+    log.info("Address verification uses Google Address Validation (USPS CASS)")
     while True:
         with get_db() as db:
             row = db.execute("SELECT id FROM addresses WHERE usps_queued = 1 ORDER BY id LIMIT 1").fetchone()

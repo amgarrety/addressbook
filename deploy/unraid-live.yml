@@ -1,5 +1,5 @@
 # Live stack for Unraid (Compose Manager Plus). Builds from a checkout of this repo.
-# Secrets go in the stack's env file: CF_TUNNEL_TOKEN, INITIAL_PASSWORD, GOOGLE_MAPS_API_KEY, USPS_*, NTFY_URL, NOTIFY_WEBHOOK_URL.
+# Secrets go in the stack's env file: CF_TUNNEL_TOKEN, INITIAL_PASSWORD, GOOGLE_MAPS_API_KEY, NTFY_URL, NOTIFY_WEBHOOK_URL.
 services:
   people:
     build: /mnt/user/appdata/people-src
@@ -18,8 +18,6 @@ services:
       INITIAL_USERNAME: michael
       INITIAL_PASSWORD: ${INITIAL_PASSWORD:-}
       GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
-      USPS_CLIENT_ID: ${USPS_CLIENT_ID:-}
-      USPS_CLIENT_SECRET: ${USPS_CLIENT_SECRET:-}
       NTFY_URL: ${NTFY_URL:-}
       NOTIFY_WEBHOOK_URL: ${NOTIFY_WEBHOOK_URL:-}
       NOTIFY_HOUR: "8"

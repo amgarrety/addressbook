@@ -72,19 +72,19 @@
     {% if a.notes %}<p class="notes">{{ a.notes }}</p>{% endif %}
     {% if usps_on %}
     <div class="verify">
-      {% if a.usps_queued %}<span class="badge">{{ ui.icon('history', 'i-sm') }}Waiting for USPS check</span>
+      {% if a.usps_queued %}<span class="badge">{{ ui.icon('history', 'i-sm') }}Waiting to be verified</span>
       <form method="post" action="/addresses/{{ a.id }}/usps" class="inline"><input type="hidden" name="action" value="cancel">
         <button class="btn btn-quiet btn-sm">Cancel</button></form>
-      {% elif a.usps_status == 'Y' and not suggestions.get(a.id) %}<span class="badge badge-ok">{{ ui.icon('check', 'i-sm') }}USPS confirmed</span>
+      {% elif a.usps_status == 'Y' and not suggestions.get(a.id) %}<span class="badge badge-ok">{{ ui.icon('check', 'i-sm') }}Verified</span>
       {% elif a.usps_status in ('N', 'S', 'D') %}<p class="text-warn small">{{ ui.icon('alert', 'i-sm') }} {{ dpv[a.usps_status] }}</p>
-      {% elif a.usps_status == 'none' %}<p class="text-warn small">{{ ui.icon('alert', 'i-sm') }} USPS couldn't find this address. Check the street and ZIP.</p>
-      {% elif a.usps_status == 'error' %}<p class="small muted">The USPS check didn't go through.</p>{% endif %}
+      {% elif a.usps_status == 'none' %}<p class="text-warn small">{{ ui.icon('alert', 'i-sm') }} This address couldn't be found. Check the street and ZIP.</p>
+      {% elif a.usps_status == 'error' %}<p class="small muted">The address check didn't go through.</p>{% endif %}
       {% if not a.usps_queued and a.usps_status %}
       <form method="post" action="/addresses/{{ a.id }}/usps" class="inline"><input type="hidden" name="action" value="recheck">
         <button class="btn btn-quiet btn-sm">Check again</button></form>
       {% elif not a.usps_queued %}
       <form method="post" action="/addresses/{{ a.id }}/usps" class="inline"><input type="hidden" name="action" value="recheck">
-        <button class="btn btn-quiet btn-sm">{{ ui.icon('check', 'i-sm') }}Check with USPS</button></form>
+        <button class="btn btn-quiet btn-sm">{{ ui.icon('check', 'i-sm') }}Verify address</button></form>
       {% endif %}
     </div>
     {% endif %}
@@ -110,10 +110,10 @@
   {% set sug = suggestions.get(a.id) %}
   {% if sug %}
   <div class="suggest">
-    <p class="label" style="margin:0 0 var(--s2)">USPS writes it as</p>
+    <p class="label" style="margin:0 0 var(--s2)">The post office writes it as</p>
     <address class="envelope">{{ sug.line1 }}{% if sug.line2 %} {{ sug.line2 }}{% endif %}<br>{{ sug.city }}, {{ sug.state }} {{ sug.postal_code }}</address>
     <div class="actions" style="margin-top: var(--s3)">
-      <form method="post" action="/addresses/{{ a.id }}/usps"><input type="hidden" name="action" value="accept"><button class="btn btn-primary btn-sm">Use USPS version</button></form>
+      <form method="post" action="/addresses/{{ a.id }}/usps"><input type="hidden" name="action" value="accept"><button class="btn btn-primary btn-sm">Use this version</button></form>
       <form method="post" action="/addresses/{{ a.id }}/usps"><input type="hidden" name="action" value="keep"><button class="btn btn-sm">Keep mine</button></form>
     </div>
   </div>

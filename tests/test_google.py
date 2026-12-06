@@ -1,17 +1,16 @@
 """Google Address Validation provider against a fake Google server: scan pipeline, saved-address checks,
-unit splitting, error handling, monthly cap, and provider choice."""
+unit splitting, error handling, and the monthly cap."""
 import json, os, shutil, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 D = "/tmp/people-google-test"; shutil.rmtree(D, ignore_errors=True); os.makedirs(D)
 os.environ.update(DATA_DIR=D, COOKIE_SECURE="0", INITIAL_USERNAME="t", INITIAL_PASSWORD="tttttttttt",
-                  GOOGLE_MAPS_API_KEY="gkey", GOOGLE_MONTHLY_LIMIT="20",
-                  USPS_CLIENT_ID="id", USPS_CLIENT_SECRET="secret")  # both set: Google should win
+                  GOOGLE_MAPS_API_KEY="gkey", GOOGLE_MONTHLY_LIMIT="20")
 import httpx
 from fastapi.testclient import TestClient
 from app import usps, main, google_addr
 from app.db import get_db
 
-assert usps.PROVIDER == "google" and usps.configured() and usps.HOURLY_LIMIT == 600
+assert usps.configured() and usps.HOURLY_LIMIT == 600
 
 calls = {"n": 0, "mode": "ok"}
 KNOWN = {  # upper-case first address line + ZIP5 -> USPS standardized address and DPV code

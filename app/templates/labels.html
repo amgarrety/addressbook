@@ -20,13 +20,15 @@
 <body>
 <div class="bar">
   Print at <b>100% scale</b> with <b>margins: None</b>, and turn off headers/footers.
-  <form style="display:inline"> Skip <input name="skip" type="number" min="0" max="29" value="{{ skip }}" style="width:4em"> labels already used <button>Apply</button></form>
+  <form style="display:inline"> Skip <input name="skip" type="number" min="0" max="29" value="{{ skip }}" style="width:4em"> labels already used
+    <input type="hidden" name="zip4" value="0"><label><input type="checkbox" name="zip4" value="1" {{ 'checked' if zip4 }} onchange="this.form.submit()"> Show ZIP+4</label>
+    <button>Apply</button></form>
   <button onclick="print()">Print labels</button> <a href="/groups/{{ g.id }}">Back to {{ g.name }}</a>
 </div>
 {% for page in pages %}
 <div class="sheet">
   {% for r in page %}
-  <div class="label">{% if r %}<b>{{ mailing_name(r.h) }}</b>{% for l in format_address(r.addr) %}<span>{{ l }}</span>{% endfor %}{% endif %}</div>
+  <div class="label">{% if r %}<b>{{ mailing_name(r.h) }}</b>{% for l in format_address(r.addr, zip4) %}<span>{{ l }}</span>{% endfor %}{% endif %}</div>
   {% endfor %}
 </div>
 {% else %}<p style="padding:1em">No households in this group have a current address.</p>

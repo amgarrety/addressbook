@@ -1,4 +1,4 @@
-"""After a scan or paste: fix the street name from local Census data, then confirm with USPS."""
+"""After a scan or paste: fix the street name from local Census data, then verify it with Google (USPS data)."""
 from . import streets, usps
 
 FIELDS = ("line1", "line2", "city", "state", "postal_code")
@@ -26,7 +26,7 @@ def enrich(parsed: dict) -> dict:
                           + (" Tap a suggestion if one is right." if street.get("suggestions") else "")})
     out["street_check"] = street
 
-    # 2. USPS, if set up and there's enough to look up
+    # 2. Address verification, if set up and there's enough to look up
     check = {"status": "off"}
     if usps.configured() and out.get("line1") and (out.get("postal_code") or out.get("state")):
         try:

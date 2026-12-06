@@ -19,7 +19,7 @@
     if (data.household && empty("name")) set("name", data.household);
 
     if (data.usps && data.usps.status === "Y") {
-      status.textContent = "Filled in and confirmed by USPS. Check the name before saving.";
+      status.textContent = "Filled in and verified. Check the name before saving.";
     } else if (data.found) {
       status.textContent = "Filled in. Check the highlighted fields before saving.";
     } else if (filled.length) {
@@ -29,7 +29,7 @@
     }
     status.classList.toggle("text-warn", !data.found);
     showChecks(form, data);
-    // USPS was busy: ask the server to queue this address on save, even with automatic checks off
+    // The lookup limit was reached: ask the server to queue this address on save, even with automatic checks off
     let pending = form.querySelector('input[name="usps_pending"]');
     if (!pending) {
       pending = Object.assign(document.createElement("input"), { type: "hidden", name: "usps_pending" });
@@ -40,7 +40,7 @@
     setTimeout(() => filled.forEach((el) => el.classList.remove("is-filled")), 4000);
   }
 
-  // Street correction and USPS results from the server, plus tappable street suggestions.
+  // Street correction and verification results from the server, plus tappable street suggestions.
   function showChecks(form, data) {
     const box = form.querySelector("[data-capture]");
     const list = box.querySelector("[data-capture-notes]");

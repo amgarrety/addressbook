@@ -61,16 +61,16 @@
 </section>
 
 <section class="panel">
-  <div class="panel-head"><h2>{{ ui.icon('check') }}USPS address checking</h2></div>
+  <div class="panel-head"><h2>{{ ui.icon('check') }}Address verification</h2></div>
   <div class="panel-body form">
   {% if usps_on %}
-    <p class="small muted" style="margin:0">Each saved address is checked with USPS in the background and shown in the post office's standard form, with ZIP+4. You approve each change.</p>
+    <p class="small muted" style="margin:0">Each saved address is checked with Google Address Validation, which uses USPS data, and shown in the post office's standard form with ZIP+4. You approve each change.</p>
     <div class="facts">
       <span>{{ status_counts.get('Y', 0) }} confirmed</span>
       <span>{{ status_counts.get('N', 0) + status_counts.get('S', 0) + status_counts.get('D', 0) + status_counts.get('none', 0) }} need a look</span>
       <span>{{ status_counts.get('unchecked', 0) }} not checked</span>
       <span>{{ usps_queued }} waiting</span>
-      <span>{{ usps_used }} of {{ usps_limit }} lookups used this hour</span>
+      <span>{{ google_used }} of {{ google_limit }} lookups used this month (Google's free allowance is 5,000)</span>
     </div>
     <div class="actions">
       {% if usps_queued %}
@@ -81,11 +81,11 @@
     </div>
     <form method="post" action="/settings/usps/auto" class="inline">
       <input type="hidden" name="on" value="{{ 0 if usps_auto else 1 }}">
-      <p class="small muted" style="margin:0">{{ 'New and changed addresses are checked automatically.' if usps_auto else 'Automatic checks are off: new and changed addresses aren’t sent to USPS until you check them. Addresses already waiting, and ones USPS was too busy for when pasted or scanned, are still checked.' }}
+      <p class="small muted" style="margin:0">{{ 'New and changed addresses are checked automatically.' if usps_auto else 'Automatic checks are off: new and changed addresses aren’t verified until you check them. Addresses already waiting, and ones that couldn’t be checked when pasted or scanned because the limit was reached, are still checked.' }}
         <button class="btn btn-quiet btn-sm">{{ 'Turn off' if usps_auto else 'Turn on' }}</button></p>
     </form>
   {% else %}
-    <p class="small muted" style="margin:0">Off. Create a free app at developers.usps.com, then set <code>USPS_CLIENT_ID</code> and <code>USPS_CLIENT_SECRET</code> on the server and restart.</p>
+    <p class="small muted" style="margin:0">Off. Set <code>GOOGLE_MAPS_API_KEY</code> (a key with the Address Validation API enabled) on the server and restart.</p>
   {% endif %}
   </div>
 </section>

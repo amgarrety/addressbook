@@ -1,5 +1,6 @@
 """Display helpers and date math shared by pages, the ICS feed and notifications."""
 import calendar
+import re
 from datetime import date, timedelta
 
 
@@ -24,11 +25,15 @@ def short_name(m) -> str:
     return " ".join(p for p in (m["first_name"], m["last_name"]) if p)
 
 
-def format_address(a) -> list[str]:
+def format_address(a, zip4: bool = True) -> list[str]:
+    """Envelope lines. zip4=False prints 17601 instead of 17601-4123, as people usually write it."""
     if not a:
         return []
     lines = [l for l in (a["line1"], a["line2"]) if l]
-    city_line = ", ".join(p for p in (a["city"], " ".join(p for p in (a["state"], a["postal_code"]) if p)) if p)
+    z = a["postal_code"] or ""
+    if not zip4 and re.fullmatch(r"\d{5}-?\d{4}", z.strip()):
+        z = z.strip()[:5]
+    city_line = ", ".join(p for p in (a["city"], " ".join(p for p in (a["state"], z) if p)) if p)
     if city_line:
         lines.append(city_line)
     if a["country"] and a["country"].strip().upper() not in ("USA", "US", "UNITED STATES"):

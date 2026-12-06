@@ -40,7 +40,7 @@
   <ul class="rows">
     {% for h in review %}
     <li><a class="row" href="/households/{{ h.id }}">{{ ui.stamp(h) }}<span class="row-main"><span class="row-title">{{ h.name }}</span>
-      <span class="row-sub">{% if h.street_suggestion %}Street name may be misspelled{% elif h.street_status == 'unknown' %}Street not found in that ZIP{% elif h.usps_status == 'none' %}USPS couldn't find it{% elif h.usps_status == 'N' %}USPS can't confirm the house number{% elif h.usps_status in ('D', 'S') %}Apartment or unit number needs a look{% else %}USPS suggests its standard format{% endif %}</span></span>
+      <span class="row-sub">{% if h.street_suggestion %}Street name may be misspelled{% elif h.street_status == 'unknown' %}Street not found in that ZIP{% elif h.usps_status == 'none' %}Address not found{% elif h.usps_status == 'N' %}House number can't be confirmed{% elif h.usps_status in ('D', 'S') %}Apartment or unit number needs a look{% else %}Post office format suggested{% endif %}</span></span>
       <span class="row-end">{{ ui.icon('forward', 'i-sm') }}</span></a></li>
     {% endfor %}
   </ul>

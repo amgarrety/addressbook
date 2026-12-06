@@ -1,35 +1,29 @@
-"""USPS flow against a fake USPS server: scan pipeline, saved-address checks, accept/keep, rate limit."""
+"""Address verification flow against a fake Google Address Validation server: scan pipeline, saved-address
+checks, accept/keep, rate limit, stopping and the automatic setting."""
 import asyncio, json, os, shutil, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 D = "/tmp/people-usps-test"; shutil.rmtree(D, ignore_errors=True); os.makedirs(D)
 os.environ.update(DATA_DIR=D, COOKIE_SECURE="0", INITIAL_USERNAME="t", INITIAL_PASSWORD="tttttttttt",
-                  USPS_CLIENT_ID="id", USPS_CLIENT_SECRET="secret", USPS_HOURLY_LIMIT="8")
+                  GOOGLE_MAPS_API_KEY="gkey", ADDRESS_HOURLY_LIMIT="8")
 import httpx
 from fastapi.testclient import TestClient
 from app import usps, main
 from app.db import get_db
 
-calls = {"token": 0, "address": 0}
-KNOWN = {  # what the fake USPS knows, keyed by upper-case street + ZIP5
-  ("1907 ORCHARD LN", "17601"): {"streetAddress": "1907 ORCHARD LN", "city": "LANCASTER", "state": "PA", "ZIPCode": "17601", "ZIPPlus4": "4123", "DPV": "Y"},
-  ("9 ELM RD", "17601"): {"streetAddress": "9 ELM RD", "city": "LANCASTER", "state": "PA", "ZIPCode": "17601", "ZIPPlus4": "2201", "DPV": "N"},
-  ("22 HARBOR VIEW DR", "21230"): {"streetAddress": "22 HARBOR VIEW DR", "city": "BALTIMORE", "state": "MD", "ZIPCode": "21230", "ZIPPlus4": "5100", "DPV": "D"},
+calls = {"address": 0}
+KNOWN = {  # upper-case first line + ZIP5 -> (USPS standardized address, DPV code), as Google's uspsData gives them
+  ("1907 ORCHARD LN", "17601"): ({"firstAddressLine": "1907 ORCHARD LN", "city": "LANCASTER", "state": "PA", "zipCode": "17601", "zipCodeExtension": "4123"}, "Y"),
+  ("9 ELM RD", "17601"): ({"firstAddressLine": "9 ELM RD", "city": "LANCASTER", "state": "PA", "zipCode": "17601", "zipCodeExtension": "2201"}, "N"),
+  ("22 HARBOR VIEW DR", "21230"): ({"firstAddressLine": "22 HARBOR VIEW DR", "city": "BALTIMORE", "state": "MD", "zipCode": "21230", "zipCodeExtension": "5100"}, "D"),
 }
 def handler(req):
-    if req.url.path == "/oauth2/v3/token":
-        calls["token"] += 1
-        body = json.loads(req.content)
-        assert body["grant_type"] == "client_credentials" and body["client_id"] == "id"
-        return httpx.Response(200, json={"access_token": "tok", "expires_in": 28800})
-    if req.url.path == "/addresses/v3/address":
-        calls["address"] += 1
-        assert req.headers["authorization"] == "Bearer tok"
-        q = req.url.params
-        hit = KNOWN.get((q["streetAddress"].upper(), q.get("ZIPCode", "")))
-        if not hit: return httpx.Response(404, json={"error": {"message": "Address Not Found."}})
-        a = {k: v for k, v in hit.items() if k != "DPV"}
-        return httpx.Response(200, json={"address": a, "additionalInfo": {"DPVConfirmation": hit["DPV"]}})
-    return httpx.Response(500)
+    calls["address"] += 1
+    a = json.loads(req.content)["address"]
+    hit = KNOWN.get((a["addressLines"][0].upper(), a.get("postalCode", "")[:5]))
+    if not hit:
+        return httpx.Response(200, json={"result": {"uspsData": {}}})
+    std, dpv = hit
+    return httpx.Response(200, json={"result": {"uspsData": {"standardizedAddress": std, "dpvConfirmation": dpv}}})
 usps._client = lambda: httpx.Client(transport=httpx.MockTransport(handler))
 from app import streets  # no real Census downloads in tests
 streets._client = lambda: httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(503)))
@@ -44,11 +38,10 @@ print("paste:", r["line1"], r["city"], r["postal_code"], r["usps"]["status"], [n
 assert r["usps"]["status"] == "none"
 r = c.post("/api/parse-address", data={"text": "Tony Russo\n1907 Orchard Ln\nLancaster PA 17601"}).json()
 assert (r["line1"], r["city"], r["postal_code"], r["usps"]["status"]) == ("1907 Orchard Ln", "Lancaster", "17601-4123", "Y"), r
-assert calls["token"] == 1
 n_before = calls["address"]
 c.post("/api/parse-address", data={"text": "Tony Russo\n1907 Orchard Ln\nLancaster PA 17601"})
 assert calls["address"] == n_before, "second identical lookup should come from the cache"
-print("paste OK: standardized, ZIP+4 added, token reused, cache hit")
+print("paste OK: standardized, ZIP+4 added, cache hit")
 
 # 2. Saved addresses are queued, checked in the background, and suggestions can be accepted
 c.post("/households/new", data={"name": "Russo, Tony", "line1": "1907 orchard ln", "city": "lancaster", "state": "pa", "postal_code": "17601"})
@@ -64,13 +57,13 @@ with get_db() as db:
 print("background:", st)
 assert st == {"1907 orchard ln": ("Y", True), "9 Elm Rd": ("N", False), "22 Harbor View Dr": ("D", True), "1 Fake St": ("none", False)}
 home = c.get("/").text
-assert "Addresses to review" in home and home.count('class="row-sub">USPS') >= 3
+assert "Addresses to review" in home and home.count('Address not found') + home.count('Post office format') + home.count('House number') >= 3
 page = c.get("/households/1").text
-assert "USPS writes it as" in page and "17601-4123" in page
+assert "The post office writes it as" in page and "17601-4123" in page
 c.post("/addresses/1/usps", data={"action": "accept"})
 with get_db() as db: a = dict(db.execute("SELECT * FROM addresses WHERE id=1").fetchone())
 assert (a["line1"], a["city"], a["state"], a["postal_code"], a["usps_suggestion"]) == ("1907 Orchard Ln", "Lancaster", "PA", "17601-4123", None), a
-assert "USPS confirmed" in c.get("/households/1").text
+assert "Verified</span>" in c.get("/households/1").text
 assert "needs an apartment" in c.get("/households/3").text
 print("accept OK; DPV messages shown")
 
@@ -108,17 +101,17 @@ assert any("Street corrected" in n["text"] for n in r["notes"])
 c.post("/addresses/1/edit", data={"line1": "1907 Orchard Ln", "city": "Lancaster", "state": "PA", "postal_code": "17601"})
 assert "Cancel</button>" in c.get("/households/1").text
 r = c.post("/addresses/1/usps", data={"action": "cancel"})
-assert "off the USPS waiting list" in r.text
+assert "off the waiting list" in r.text
 with get_db() as db:
     assert db.execute("SELECT usps_queued FROM addresses WHERE id=1").fetchone()[0] == 0
     usps.queue_all(db); n = db.execute("SELECT COUNT(*) FROM addresses WHERE usps_queued=1").fetchone()[0]
 assert n and "Stop checking" in c.get("/settings").text
 r = c.post("/settings/usps/stop"); assert f"{n} address" in r.text and "taken off the waiting list" in r.text, r.text[:200]
 assert usps.queued_count() == 0 and "Stop checking" not in c.get("/settings").text
-r = c.post("/settings/usps/auto", data={"on": "0"}); assert "Automatic USPS checks are off" in r.text and "Turn on" in r.text
+r = c.post("/settings/usps/auto", data={"on": "0"}); assert "Automatic verification is off" in r.text and "Turn on" in r.text
 c.post("/addresses/1/edit", data={"line1": "1907 Orchard Lane", "city": "Lancaster", "state": "PA", "postal_code": "17601"})
 assert usps.queued_count() == 0                       # not queued while automatic checks are off
-assert "Check with USPS" in c.get("/households/1").text
+assert "Verify address" in c.get("/households/1").text
 c.post("/settings/usps/auto", data={"on": "1"})
 c.post("/addresses/1/edit", data={"line1": "1907 Orchard Ln", "city": "Lancaster", "state": "PA", "postal_code": "17601"})
 assert usps.queued_count() == 1
@@ -134,4 +127,16 @@ with get_db() as db:
 assert q == ["1907 Orchard Ln", "9 Elm Rd"], q
 c.post("/settings/usps/auto", data={"on": "1"})
 print("stop and auto toggle OK")
-print("USPS TESTS PASS")
+# 7. ZIP+4 is left off printed labels and lists unless turned on, and the choice is remembered
+with get_db() as db:
+    gid = db.execute("INSERT INTO groups(name) VALUES ('Cards')").lastrowid
+    db.execute("INSERT INTO group_members VALUES (?, 1)", (gid,))
+    db.execute("UPDATE addresses SET postal_code='17601-4123', is_current=1 WHERE id=1")
+lab = c.get(f"/groups/{gid}/labels").text
+assert "PA 17601<" in lab and "17601-4123" not in lab and "Show ZIP+4" in lab
+assert "17601-4123" in c.get(f"/groups/{gid}/labels?zip4=0&zip4=1").text
+assert "17601-4123" in c.get(f"/groups/{gid}/print").text        # remembered
+assert "17601-4123" not in c.get(f"/groups/{gid}/print?zip4=0").text
+assert "17601-4123" in c.get(f"/groups/{gid}/export.csv").text    # the spreadsheet keeps everything
+print("ZIP+4 printing option OK")
+print("ADDRESS VERIFICATION TESTS PASS")

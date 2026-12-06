@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import addrcheck, addrparse, check, importer, logic, notify, ocr, streets, usps
+from . import addrcheck, addrparse, check, google_addr, importer, logic, notify, ocr, streets, usps
 from .auth import check_password, ensure_initial_user, get_secret, hash_password, throttle
 from .db import DB_PATH, get_db, init_db, meta_get, meta_set
 from .ics import FEEDS, build_calendar
@@ -571,7 +571,7 @@ async def address_street(request: Request, aid: int):
 
 @app.post("/addresses/{aid}/usps")
 async def address_usps(request: Request, aid: int):
-    """Accept USPS's standard version, keep ours, or check again now."""
+    """Accept the standard version, keep ours, or check again now."""
     form = await request.form()
     action = form.get("action")
     with get_db() as db:
@@ -581,7 +581,7 @@ async def address_usps(request: Request, aid: int):
             db.execute("""UPDATE addresses SET line1=?, line2=?, city=?, state=?, postal_code=?,
                           usps_suggestion=NULL WHERE id=?""",
                        (std["line1"], std["line2"] or None, std["city"], std["state"], std["postal_code"], aid))
-            msg = "Address updated to the USPS version."
+            msg = "Address updated to the post office version."
         elif action == "keep":
             db.execute("UPDATE addresses SET usps_suggestion=NULL WHERE id=?", (aid,))
             msg = "Kept your version."
@@ -589,15 +589,15 @@ async def address_usps(request: Request, aid: int):
             msg = None
     if action == "recheck":
         status = await run_in_threadpool(usps.check_saved, aid, False)
-        msg = ("USPS's hourly limit is used up. It will be checked again in the background."
-               if status == "rate-limited" else "Checked with USPS.")
+        msg = ("The lookup limit is used up for now. It will be checked in the background."
+               if status == "rate-limited" else "Address checked.")
         if status == "rate-limited":
             with get_db() as db:
                 usps.queue(db, aid, force=True)
     elif action == "cancel":
         with get_db() as db:
             db.execute("UPDATE addresses SET usps_queued=0 WHERE id=?", (aid,))
-        msg = "Took this address off the USPS waiting list."
+        msg = "Took this address off the waiting list."
     return go(f"/households/{a['household_id']}", request, msg)
 
 
@@ -922,23 +922,33 @@ async def group_log(request: Request, gid: int):
     return {"ok": True}
 
 
+def zip4_choice(db, zip4: int | None) -> bool:
+    """Whether printed lists and labels show ZIP+4. Off unless turned on; the last choice is remembered."""
+    if zip4 is not None:
+        meta_set(db, "print_zip4", "1" if zip4 else "0")
+        return bool(zip4)
+    return meta_get(db, "print_zip4", "0") == "1"
+
+
 @app.get("/groups/{gid}/print", response_class=HTMLResponse)
-def group_print(request: Request, gid: int):
+def group_print(request: Request, gid: int, zip4: int | None = None):
     with get_db() as db:
         g = one(db, "SELECT * FROM groups WHERE id=?", gid)
         rows = group_rows(db, gid)
-    return render(request, "group_print.html", g=g, rows=rows, today=date.today())
+        show = zip4_choice(db, zip4)
+    return render(request, "group_print.html", g=g, rows=rows, today=date.today(), zip4=show)
 
 
 @app.get("/groups/{gid}/labels", response_class=HTMLResponse)
-def group_labels(request: Request, gid: int, skip: int = 0):
+def group_labels(request: Request, gid: int, skip: int = 0, zip4: int | None = None):
     """Avery 5160 / 8160 (30 per sheet). `skip` leaves blanks to reuse a partly used sheet."""
     with get_db() as db:
         g = one(db, "SELECT * FROM groups WHERE id=?", gid)
         rows = [r for r in group_rows(db, gid) if r["addr"]]
+        show = zip4_choice(db, zip4)
     labels = [None] * max(0, min(skip, 29)) + rows
     pages = [labels[i:i + 30] for i in range(0, len(labels), 30)]
-    return templates.TemplateResponse(request, "labels.html", {"g": g, "pages": pages, "skip": skip})
+    return templates.TemplateResponse(request, "labels.html", {"g": g, "pages": pages, "skip": skip, "zip4": show})
 
 
 @app.get("/groups/{gid}/export.csv")
@@ -1059,8 +1069,8 @@ def settings_page(request: Request):
     base_url = BASE_URL or str(request.base_url).rstrip("/")
     return render(request, "settings.html", users=users, base_url=base_url, import_count=import_count, dupes=dupes,
                   street_counties=streets.stored_counties(),
-                  usps_on=usps.configured(), usps_queued=usps.queued_count(), usps_auto=usps.auto_on(), usps_used=usps.limiter.used(),
-                  usps_limit=usps.HOURLY_LIMIT, status_counts=status_counts)
+                  usps_on=usps.configured(), usps_queued=usps.queued_count(), usps_auto=usps.auto_on(), google_used=google_addr.used_this_month(),
+                  google_limit=google_addr.MONTHLY_LIMIT, status_counts=status_counts)
 
 
 
@@ -1077,18 +1087,18 @@ async def usps_auto(request: Request):
     on = (await request.form()).get("on") == "1"
     with get_db() as db:
         usps.set_auto(db, on)
-    return go("/settings", request, "New and changed addresses will be checked with USPS automatically." if on
-              else "Automatic USPS checks are off. You can still check an address from its household page.")
+    return go("/settings", request, "New and changed addresses will be verified automatically." if on
+              else "Automatic verification is off. You can still verify an address from its household page.")
 
 
 @app.post("/settings/usps/check-all")
 def usps_check_all(request: Request):
     if not usps.configured():
-        return go("/settings", request, "Set USPS_CLIENT_ID and USPS_CLIENT_SECRET first.", error=True)
+        return go("/settings", request, "Set GOOGLE_MAPS_API_KEY first.", error=True)
     with get_db() as db:
         n = usps.queue_all(db)
-    hours = max(1, round(n / 48 + 0.49))
-    return go("/settings", request, f"Queued {n} address{'es' if n != 1 else ''}. About {hours} hour{'s' if hours != 1 else ''} at USPS's rate limit."
+    minutes = max(1, round(n * usps.INTERVAL / 60 + 0.49))
+    return go("/settings", request, f"Queued {n} address{'es' if n != 1 else ''}. About {minutes} minute{'s' if minutes != 1 else ''} to check them all."
               if n else "Every current address has already been checked.")
 
 
