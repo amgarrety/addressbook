@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Choose contacts to import{% endblock %}
+{% block content %}
+<a class="back" href="/import">{{ ui.icon('back', 'i-sm') }}Upload a different file</a>
+<div class="page-head"><div><h1>Choose who to import</h1>
+  <p>{{ people }} contact{{ 's' if people != 1 }} found. People at the same address are grouped into one household. Anyone already in People starts unticked.</p></div></div>
+
+<form method="post" id="import-form" class="form">
+  <div class="import-tools">
+    <input type="search" id="filter" placeholder="Filter by name, city or street" aria-label="Filter contacts">
+    <div class="actions">
+      <button type="button" class="btn btn-sm" data-select="all">Select all</button>
+      <button type="button" class="btn btn-sm" data-select="none">Select none</button>
+      <button type="button" class="btn btn-sm" data-select="address">Only with an address</button>
+    </div>
+  </div>
+
+  <section class="panel">
+    <ul class="rows import-list">
+    {% for h in batch %}{% set hi = loop.index0 %}
+      <li class="import-household" data-text="{{ (h.name ~ ' ' ~ ((h.address.line1 ~ ' ' ~ h.address.city) if h.address else ''))|lower }}" data-has-address="{{ 1 if h.address else 0 }}">
+        <div class="row import-head">
+          <input type="checkbox" class="hh-check" aria-label="All of {{ h.name }}">
+          <span class="row-main">
+            <span class="row-title">{{ h.name }}</span>
+            <span class="facts">
+              {% if h.address %}<span>{{ ui.icon('pin') }}{{ h.address.line1 }}{{ ', ' ~ h.address.city if h.address.city }}{{ ' ' ~ h.address.state if h.address.state }}</span>
+              {% else %}<span class="text-warn">{{ ui.icon('alert') }}No address</span>{% endif %}
+            </span>
+            {% if h.existing_id %}
+            <label class="check small"><input type="checkbox" name="merge-{{ hi }}" value="1" checked> Add to existing household “{{ h.existing_name }}” (same address)</label>
+            <input type="hidden" name="merge-{{ hi }}" value="0">
+            {% endif %}
+          </span>
+        </div>
+        <ul class="import-people">
+        {% for p in h.people %}
+          <li><label class="check">
+            <input type="checkbox" name="p" value="{{ hi }}-{{ loop.index0 }}" class="p-check" {% if not p.dup and not p.business %}checked{% endif %}>
+            <span><span class="import-name">{{ display_name(p) }}</span>
+              {% if p.dup %}<span class="badge">Already in People</span>{% endif %}
+              {% if p.business %}<span class="badge">Business</span>{% endif %}
+              <span class="facts">
+                {% if p.bday %}<span>{{ ui.icon('cake') }}{{ fmt_md(p.bday[0], p.bday[1], p.bday[2]) }}</span>{% endif %}
+                {% if p.email %}<span>{{ ui.icon('email') }}{{ p.email }}</span>{% endif %}
+                {% if p.phone %}<span>{{ ui.icon('phone') }}{{ p.phone }}</span>{% endif %}
+              </span></span>
+          </label></li>
+        {% endfor %}
+        </ul>
+      </li>
+    {% endfor %}
+    </ul>
+  </section>
+
+  {% if groups %}
+  <section class="panel">
+    <div class="panel-head"><h2>Add the imported households to groups</h2></div>
+    <div class="panel-body">{{ ui.group_chips(groups) }}</div>
+  </section>
+  {% endif %}
+
+  <div class="import-bar">
+    <span id="count" class="small"></span>
+    <button class="btn btn-primary" id="go">Import</button>
+  </div>
+</form>
+
+<script>
+(() => {
+  const form = document.getElementById("import-form");
+  const people = [...form.querySelectorAll(".p-check")];
+  const count = document.getElementById("count");
+  const go = document.getElementById("go");
+  function sync() {
+    for (const hh of form.querySelectorAll(".import-household")) {
+      const boxes = [...hh.querySelectorAll(".p-check")];
+      const on = boxes.filter((b) => b.checked).length;
+      const head = hh.querySelector(".hh-check");
+      head.checked = on === boxes.length;
+      head.indeterminate = on > 0 && on < boxes.length;
+    }
+    const n = people.filter((b) => b.checked).length;
+    count.textContent = `${n} selected`;
+    go.textContent = n === 1 ? "Import 1 person" : `Import ${n} people`;
+    go.disabled = n === 0;
+  }
+  form.addEventListener("change", (e) => {
+    if (e.target.classList.contains("hh-check")) {
+      for (const b of e.target.closest(".import-household").querySelectorAll(".p-check")) b.checked = e.target.checked;
+    }
+    sync();
+  });
+  // The hidden merge=0 sits after the checkbox, so an unticked merge box sends only "0".
+  for (const box of form.querySelectorAll('input[type=checkbox][name^="merge-"]')) {
+    const off = form.querySelector(`input[type=hidden][name="${box.name}"]`);
+    const apply = () => { off.disabled = box.checked; };
+    box.addEventListener("change", apply);
+    apply();
+  }
+  form.querySelectorAll("[data-select]").forEach((btn) => btn.addEventListener("click", () => {
+    const mode = btn.dataset.select;
+    for (const hh of form.querySelectorAll(".import-household")) {
+      if (hh.hidden) continue;
+      for (const b of hh.querySelectorAll(".p-check")) {
+        b.checked = mode === "all" || (mode === "address" && hh.dataset.hasAddress === "1");
+      }
+    }
+    sync();
+  }));
+  document.getElementById("filter").addEventListener("input", (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    for (const hh of form.querySelectorAll(".import-household")) {
+      hh.hidden = q && !(hh.dataset.text + " " + hh.textContent.toLowerCase()).includes(q);
+    }
+  });
+  sync();
+})();
+</script>
+{% endblock %}

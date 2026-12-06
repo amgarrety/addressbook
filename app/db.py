@@ -116,6 +116,11 @@ CREATE TABLE IF NOT EXISTS street_counties (
     file TEXT PRIMARY KEY,       -- county GEOID whose street list is stored
     state TEXT NOT NULL, year INTEGER, loaded_at TEXT
 );
+CREATE TABLE IF NOT EXISTS import_batches (
+    id TEXT PRIMARY KEY,         -- random token in the preview URL
+    created_at TEXT NOT NULL,
+    payload TEXT NOT NULL        -- JSON: proposed households with their people
+);
 CREATE TABLE IF NOT EXISTS usps_cache (
     key TEXT PRIMARY KEY,        -- normalized request
     response TEXT NOT NULL,      -- JSON

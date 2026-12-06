@@ -218,7 +218,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 input[readonly] { background: var(--paper); font-size: var(--t-sm); color: var(--ink-2); }
 fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: var(--s2); }
 legend { font-size: var(--t-sm); font-weight: 600; padding: 0; margin-bottom: 6px; }
-input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--primary); margin: 0; }
+input[type=checkbox] { width: 20px; height: 20px; flex: none; accent-color: var(--primary); margin: 0; }
 .check { display: flex; align-items: center; gap: var(--s2); font-size: var(--t-sm); min-height: 32px; }
 
 /* Choice chips: multi-select (groups) */
@@ -310,3 +310,18 @@ input.is-filled { border-color: var(--success); background: color-mix(in srgb, v
 .capture-suggestions { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .job { display: grid; gap: var(--s2); padding: var(--s3) var(--s4); border-radius: var(--r-control); background: var(--primary-soft); }
 .job-line { display: flex; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; font-size: var(--t-sm); }
+
+/* ---------- Import ---------- */
+.import-tools { display: grid; gap: var(--s2); }
+.import-household[hidden] { display: none; }
+.import-household + .import-household { border-top: 1px solid var(--line); }
+.import-head { align-items: flex-start; }
+.import-head .check { margin-top: var(--s1); }
+.import-people { list-style: none; margin: 0; padding: 0 var(--s4) var(--s3) calc(var(--s4) + 32px); display: grid; gap: var(--s1); }
+.import-people .check { align-items: flex-start; }
+.import-people .check > input { margin-top: 3px; }
+.import-name { font-weight: 500; margin-right: var(--s2); }
+.import-bar { position: sticky; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + var(--s2)); display: flex; justify-content: space-between;
+  align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: var(--r-panel); box-shadow: 0 4px 16px rgba(27, 37, 64, .12); }
+@media (min-width: 960px) { .import-bar { bottom: var(--s4); } }

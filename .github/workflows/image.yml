@@ -24,6 +24,7 @@ jobs:
           python tests/test_streets.py
           python tests/test_usps.py
           python tests/test_addrcheck.py
+          python tests/test_import.py
           PYTHONPATH=. python tests/smoke_test.py
 
   publish:

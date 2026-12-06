@@ -1,0 +1,82 @@
+"""Contacts import: Apple, vCard 2.1, Google CSV and Outlook CSV; grouping, duplicates, selection."""
+import os, re, shutil, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+D = "/tmp/people-import-test"; shutil.rmtree(D, ignore_errors=True); os.makedirs(D)
+os.environ.update(DATA_DIR=D, COOKIE_SECURE="0", INITIAL_USERNAME="t", INITIAL_PASSWORD="tttttttttt")
+import httpx
+from fastapi.testclient import TestClient
+from app import importer, main, streets
+from app.db import get_db
+streets._client = lambda: httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(503)))
+F = os.path.join(os.path.dirname(__file__), "fixtures")
+read = lambda n: open(os.path.join(F, n), "rb").read()
+
+# Parsing
+apple = importer.parse_file("apple.vcf", read("apple.vcf"))
+emily, dan, lisa, pizza, june = apple
+assert (emily["first"], emily["last"], emily["middle"], emily["nickname"]) == ("Emily", "Carter", "Rose", "Em")
+assert emily["bday"] == [12, 9, 1986] and emily["anniversary"] == [6, 21, 2012]
+assert emily["email"] == "emily@example.com" and emily["phone"] == "(717) 555-0143"
+assert emily["address"] == {"line1": "418 Maple Ave", "line2": "", "city": "York", "state": "PA", "postal_code": "17403", "country": "United States"}
+assert dan["bday"] == [3, 14, None], dan["bday"]                 # Apple's 1604 = no year
+assert lisa["address"]["line1"] == "22 Harbor View Dr" and lisa["address"]["line2"] == "Apt 4B"
+assert pizza["org"] == "Joe's Pizza" and not pizza["first"]
+assert june["address"] is None
+v21 = importer.parse_file("x.vcf", read("outlook21.vcf"))[0]
+assert (v21["first"], v21["last"], v21["address"]["city"], v21["bday"]) == ("Jürgen", "Müller", "Lancaster", [7, 4, 1970]), v21
+g = importer.parse_file("google.csv", read("google.csv"))
+assert [p["first"] for p in g] == ["James", "Priya", "Sam"]
+assert g[0]["email"] == "james@example.com" and g[0]["address"]["line1"] == "3 Ridge Rd" and g[1]["bday"] == [8, 19, None]
+o = importer.parse_file("contacts.csv", read("outlook.csv"))[0]
+assert (o["first"], o["last"], o["bday"], o["anniversary"], o["address"]["postal_code"], o["phone"]) == ("Tony", "Russo", [3, 14, 1975], [6, 2, 2001], "17601", "717-555-0177"), o
+print("parsing OK: Apple vCard 3.0, vCard 2.1 quoted-printable, Google CSV, Outlook CSV")
+
+# Proposal and import through the web flow
+c = TestClient(main.app)
+c.post("/login", data={"username": "t", "password": "tttttttttt"})
+c.post("/groups/new", data={"name": "Christmas Cards"})
+c.post("/households/new", data={"name": "Nguyen, Lisa", "line1": "22 Harbor View Dr", "line2": "Apt 4B", "city": "Baltimore", "state": "MD", "postal_code": "21230"})
+c.post("/households/1/members/new", data={"kind": "person", "first_name": "Lisa", "last_name": "Nguyen"})
+r = c.post("/import", files={"file": ("apple.vcf", read("apple.vcf"), "text/vcard")})
+assert r.status_code == 200 and "Choose who to import" in r.text, r.text[:300]
+token = r.url.path.rsplit("/", 1)[-1]
+page = r.text
+assert "Carter, Emily &amp; Dan" in page, "same address (Ave vs Avenue) grouped into one household"
+assert "Already in People" in page and "Business" in page
+assert 'Add to existing household “Nguyen, Lisa”' in page
+checked = set(re.findall(r'name="p" value="([\d-]+)" class="p-check" checked', page))
+print("pre-ticked:", sorted(checked))
+with get_db() as db: batch = importer.load_batch(db, token)
+names = [[importer.display_name(p) for p in h["people"]] for h in batch]
+print("proposed:", names)
+# Import Carters + June, plus Lisa on purpose into her existing household; skip the pizza place
+pick = []
+for hi, h in enumerate(batch):
+    for j, p in enumerate(h["people"]):
+        if importer.display_name(p) in ("Emily Carter", "Dan Carter", "June Whitfield", "Lisa Nguyen"):
+            pick.append(f"{hi}-{j}")
+r = c.post(f"/import/{token}", data={"p": pick, "groups": ["1"]})
+assert "Imported 4 people, 2 new households, 1 added to existing household" in r.text, re.findall(r'role="status">.*?</div>', r.text)
+with get_db() as db:
+    hh = {h["name"]: h for h in db.execute("SELECT * FROM households")}
+    assert set(hh) == {"Nguyen, Lisa", "Carter, Emily & Dan", "Whitfield, June"}, set(hh)
+    carters = hh["Carter, Emily & Dan"]
+    assert carters["mailing_name"] == "The Carter Family"
+    m = db.execute("SELECT * FROM members WHERE household_id=? ORDER BY first_name", (carters["id"],)).fetchall()
+    assert [(x["first_name"], x["birth_month"], x["birth_year"]) for x in m] == [("Dan", 3, None), ("Emily", 12, 1986)]
+    assert db.execute("SELECT COUNT(*) FROM important_dates WHERE household_id=? AND label='Anniversary'", (carters["id"],)).fetchone()[0] == 1
+    assert db.execute("SELECT COUNT(*) FROM members WHERE household_id=1").fetchone()[0] == 2   # Lisa added to existing
+    assert db.execute("SELECT COUNT(*) FROM addresses WHERE household_id=?", (carters["id"],)).fetchone()[0] == 1
+    assert db.execute("SELECT COUNT(*) FROM group_members WHERE group_id=1").fetchone()[0] == 3
+    assert db.execute("SELECT COUNT(*) FROM import_batches").fetchone()[0] == 0
+assert "expired" in c.get(f"/import/{token}").text   # batch is gone after import
+# Unticking "add to existing" makes a separate household
+r = c.post("/import", files={"file": ("google.csv", read("google.csv"), "text/csv")}); tok = r.url.path.rsplit("/", 1)[-1]
+with get_db() as db: b = importer.load_batch(db, tok)
+oka = next(i for i, h in enumerate(b) if h["name"] == "Okafor, James & Priya")
+r = c.post(f"/import/{tok}", data={"p": [f"{oka}-0", f"{oka}-1"]})
+assert "Imported 2 people, 1 new household" in r.text
+# Bad file
+r = c.post("/import", files={"file": ("x.txt", b"hello world", "text/plain")})
+assert "No contacts found" in r.text
+print("IMPORT TESTS PASS")

@@ -1,0 +1,42 @@
+BEGIN:VCARD
+VERSION:3.0
+PRODID:-//Apple Inc.//iPhone OS 18.0//EN
+N:Carter;Emily;Rose;;
+FN:Emily Carter
+NICKNAME:Em
+EMAIL;type=INTERNET;type=HOME;type=pref:emily@example.com
+TEL;type=CELL;type=VOICE;type=pref:(717) 555-0143
+item1.ADR;type=HOME;type=pref:;;418 Maple Ave;York;PA;17403;United States
+item1.X-ABADR:us
+BDAY:1986-12-09
+item2.X-ABDATE;type=pref:2012-06-21
+item2.X-ABLabel:_$!<Anniversary>!$_
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Carter;Dan;;;
+FN:Dan Carter
+item1.ADR;type=HOME:;;418 Maple Avenue;York;PA;17403;
+BDAY;X-APPLE-OMIT-YEAR=1604:1604-03-14
+TEL;type=CELL:717-555-0142
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Nguyen;Lisa;;;
+FN:Lisa Nguyen
+ADR;type=HOME:;;22 Harbor View Dr\nApt 4B;Baltimore;MD;21230;USA
+EMAIL;type=INTERNET:lisa@example.com
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:;;;;
+FN:Joe's Pizza
+ORG:Joe's Pizza;
+TEL;type=WORK:717-555-0100
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Whitfield;June;;;
+FN:June Whitfield
+NOTE:Grandma\, loves lilies
+END:VCARD

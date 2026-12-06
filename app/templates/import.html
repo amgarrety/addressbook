@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% block title %}Import contacts{% endblock %}
+{% block content %}
+<a class="back" href="/households">{{ ui.icon('back', 'i-sm') }}Households</a>
+<div class="page-head"><div><h1>Import contacts</h1><p>Upload an export from your phone or email. You'll pick who to bring in on the next screen.</p></div></div>
+
+<section class="panel">
+  <form method="post" enctype="multipart/form-data" class="panel-body form">
+    <div class="field"><label for="f">Contacts file</label>
+      <input id="f" type="file" name="file" accept=".vcf,.vcard,.csv,text/vcard,text/x-vcard,text/csv" required>
+      <span class="hint">A vCard (.vcf) or CSV file, up to 15 MB.</span></div>
+    <div class="actions"><button class="btn btn-primary">{{ ui.icon('download', 'i-sm') }}Read contacts</button></div>
+  </form>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Getting a contacts file</h2></div>
+  <ul class="rows">
+    <li class="row"><span class="row-main"><span class="row-title">iPhone or iCloud</span>
+      <span class="row-sub">On a computer, sign in at icloud.com → Contacts, select the contacts, then use the share or settings menu to export a vCard.</span></span></li>
+    <li class="row"><span class="row-main"><span class="row-title">Mac Contacts</span>
+      <span class="row-sub">Select contacts, then File → Export → Export vCard.</span></span></li>
+    <li class="row"><span class="row-main"><span class="row-title">Google Contacts</span>
+      <span class="row-sub">contacts.google.com → Export → Google CSV or vCard.</span></span></li>
+    <li class="row"><span class="row-main"><span class="row-title">Outlook</span>
+      <span class="row-sub">People → Manage contacts → Export contacts (CSV).</span></span></li>
+  </ul>
+  <div class="panel-foot"><p class="hint" style="margin:0">Menu names change between versions, so they may differ slightly on your device.</p></div>
+</section>
+{% endblock %}

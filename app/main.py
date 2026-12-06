@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import addrcheck, addrparse, check, logic, notify, ocr, streets, usps
+from . import addrcheck, addrparse, check, importer, logic, notify, ocr, streets, usps
 from .auth import check_password, ensure_initial_user, get_secret, hash_password, throttle
 from .db import DB_PATH, get_db, init_db
 from .ics import FEEDS, build_calendar
@@ -590,6 +590,108 @@ async def api_scan_address(request: Request):
     except ocr.OCRError as e:
         return JSONResponse({"error": str(e)}, status_code=422)
     return await run_in_threadpool(check.enrich, parsed)
+
+
+# ---------- import contacts ----------
+
+@app.get("/import", response_class=HTMLResponse)
+def import_page(request: Request):
+    return render(request, "import.html")
+
+
+@app.post("/import")
+async def import_upload(request: Request):
+    form = await request.form()
+    f = form.get("file")
+    if f is None or not hasattr(f, "read"):
+        return go("/import", request, "Choose a contacts file first.", error=True)
+    data = await f.read(MAX_UPLOAD + 1)
+    if len(data) > MAX_UPLOAD:
+        return go("/import", request, "That file is over 15 MB. Export fewer contacts at a time.", error=True)
+    try:
+        contacts = importer.parse_file(f.filename or "", data)
+    except Exception:
+        logging.getLogger("people.import").exception("import parse failed")
+        contacts = []
+    if not contacts:
+        return go("/import", request, "No contacts found in that file. Use a .vcf (vCard) or a CSV export.", error=True)
+    with get_db() as db:
+        token = importer.save_batch(db, importer.propose(db, contacts))
+    return go(f"/import/{token}")
+
+
+@app.get("/import/{token}", response_class=HTMLResponse)
+def import_preview(request: Request, token: str):
+    with get_db() as db:
+        batch = importer.load_batch(db, token)
+        groups = db.execute("SELECT * FROM groups ORDER BY name COLLATE NOCASE").fetchall()
+    if batch is None:
+        return go("/import", request, "That import has expired. Upload the file again.", error=True)
+    people = sum(len(h["people"]) for h in batch)
+    return render(request, "import_preview.html", token=token, batch=batch, groups=groups, people=people,
+                  display_name=importer.display_name)
+
+
+@app.post("/import/{token}")
+async def import_commit(request: Request, token: str):
+    form = await request.form()
+    selected = set(form.getlist("p"))
+    group_ids = [int(g) for g in form.getlist("groups") if g.isdigit()]
+    with get_db() as db:
+        batch = importer.load_batch(db, token)
+        if batch is None:
+            return go("/import", request, "That import has expired. Upload the file again.", error=True)
+        n_people = n_new = n_merged = 0
+        for hi, h in enumerate(batch):
+            chosen = [p for j, p in enumerate(h["people"]) if f"{hi}-{j}" in selected]
+            if not chosen:
+                continue
+            hid = None
+            if h.get("existing_id") and form.get(f"merge-{hi}", "1") == "1":
+                row = db.execute("SELECT id FROM households WHERE id = ?", (h["existing_id"],)).fetchone()
+                hid = row["id"] if row else None
+            if hid:
+                n_merged += 1
+            else:
+                name = h["name"] if len(chosen) == len(h["people"]) else \
+                    importer.propose_name(chosen)
+                hid = db.execute("INSERT INTO households(name, mailing_name) VALUES (?, ?)",
+                                 (name, (h["mailing_name"] or None) if len(chosen) > 1 else None)).lastrowid
+                n_new += 1
+                a = h.get("address")
+                if a and a.get("line1"):
+                    aid = db.execute("""INSERT INTO addresses(household_id, line1, line2, city, state, postal_code,
+                                        country, is_current, start_date) VALUES (?,?,?,?,?,?,?,1,?)""",
+                                     (hid, a["line1"], a.get("line2") or None, a.get("city") or None,
+                                      (a.get("state") or "").upper()[:20] or None, a.get("postal_code") or None,
+                                      a.get("country") or "USA", date.today().isoformat())).lastrowid
+                    usps.queue(db, aid)
+            anniversaries = set()
+            for p in chosen:
+                b = p.get("bday") or [None, None, None]
+                db.execute("""INSERT INTO members(household_id, kind, first_name, middle_name, last_name, nickname,
+                              email, phone, birth_month, birth_day, birth_year) VALUES (?, 'person', ?,?,?,?,?,?,?,?,?)""",
+                           (hid, p["first"] or p["org"] or "Unknown", p["middle"] or None, p["last"] or None,
+                            p["nickname"] or None, p["email"] or None, p["phone"] or None, b[0], b[1], b[2]))
+                n_people += 1
+                if p.get("anniversary"):
+                    anniversaries.add(tuple(p["anniversary"]))
+            for m, d, y in anniversaries:
+                if not db.execute("""SELECT 1 FROM important_dates WHERE household_id=? AND label='Anniversary'
+                                     AND month=? AND day=?""", (hid, m, d)).fetchone():
+                    db.execute("""INSERT INTO important_dates(household_id, label, month, day, year)
+                                  VALUES (?, 'Anniversary', ?, ?, ?)""", (hid, m, d, y))
+            for gid in group_ids:
+                db.execute("INSERT OR IGNORE INTO group_members VALUES (?, ?)", (gid, hid))
+        db.execute("DELETE FROM import_batches WHERE id = ?", (token,))
+    if not n_people:
+        return go("/households", request, "Nothing was selected, so nothing was imported.")
+    parts = [f"Imported {n_people} {'person' if n_people == 1 else 'people'}"]
+    if n_new:
+        parts.append(f"{n_new} new household{'s' if n_new != 1 else ''}")
+    if n_merged:
+        parts.append(f"{n_merged} added to existing household{'s' if n_merged != 1 else ''}")
+    return go("/households", request, ", ".join(parts) + ". Addresses are being checked in the background.")
 
 
 # ---------- groups ----------
