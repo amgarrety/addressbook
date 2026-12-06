@@ -2,26 +2,35 @@
 (() => {
   const FIELDS = ["line1", "line2", "city", "state", "postal_code"];
 
-  // People named on the label go into the People rows of the new-household form, if no one has typed there.
+  // What a scan or paste filled in is remembered on the field, so the next reading can replace it.
+  // A field someone has typed in no longer matches, and is left alone.
+  function autoSet(el, value) {
+    el.value = value;
+    el.dataset.auto = value;
+    el.classList.toggle("is-filled", !!value);
+  }
+  const untouched = (el) => !el.value.trim() || el.value === el.dataset.auto;
+
+  // People named on the label go into the People rows of the new-household form. A new reading replaces
+  // the rows an earlier one filled, unless someone has typed in any of them.
   function fillPeople(form, people) {
     const list = form.querySelector("[data-people]");
-    if (!list || !people.length) return;
+    if (!list) return;
     const rows = [...list.querySelectorAll("[data-person]")];
-    if (rows.some((r) => [...r.querySelectorAll("input")].some((i) => i.value.trim() && !i.classList.contains("is-filled")))) return;
+    if (!rows.every((r) => [...r.querySelectorAll("input")].every(untouched))) return;
     rows.slice(1).forEach((r) => r.remove());
+    rows[0].querySelectorAll("input").forEach((i) => autoSet(i, ""));
     people.forEach((p, i) => {
       const row = i === 0 ? rows[0] : addPerson(list);
       const [first, last] = row.querySelectorAll("input");
-      first.value = [p.first, p.middle].filter(Boolean).join(" ");
-      last.value = p.last || "";
-      first.classList.add("is-filled");
-      last.classList.add("is-filled");
+      autoSet(first, [p.first, p.middle].filter(Boolean).join(" "));
+      autoSet(last, p.last || "");
     });
   }
 
   function addPerson(list) {
     const row = list.querySelector("[data-person]").cloneNode(true);
-    row.querySelectorAll("input").forEach((i) => { i.value = ""; i.classList.remove("is-filled"); });
+    row.querySelectorAll("input").forEach((i) => { i.value = ""; delete i.dataset.auto; i.classList.remove("is-filled"); });
     list.append(row);
     return row;
   }
@@ -43,17 +52,17 @@
     const set = (name, value) => {
       const el = form.querySelector(`[name="${name}"]`);
       if (!el || !value) return;
-      el.value = value;
-      el.classList.add("is-filled");
+      autoSet(el, value);
       filled.push(el);
     };
     FIELDS.forEach((f) => set(f, data[f]));
     if (data.country) set("country", data.country);
-    // Name fields exist only on the new-household form; never overwrite what someone typed.
-    const empty = (n) => { const el = form.querySelector(`[name="${n}"]`); return el && !el.value.trim(); };
-    if (data.name && empty("mailing_name")) set("mailing_name", data.name);
-    if (data.household && empty("name")) set("name", data.household);
-    fillPeople(form, data.people || []);
+    // Name fields exist only on the new-household form. A later reading replaces an earlier one,
+    // but never what someone typed there themselves.
+    const free = (n) => { const el = form.querySelector(`[name="${n}"]`); return el && untouched(el); };
+    if (free("mailing_name")) set("mailing_name", data.name || "");
+    if (free("name")) set("name", data.household || "");
+    if ("people" in data || data.found) fillPeople(form, data.people || []);
 
     if (data.usps && data.usps.status === "Y") {
       status.textContent = "Filled in and verified. Check the name before saving.";
@@ -119,16 +128,23 @@
     }
     el.replaceChildren();
     if (!alts.length) { el.hidden = true; return; }
-    const label = Object.assign(document.createElement("span"), { className: "hint", textContent: "Also on the photo:" });
+    const label = Object.assign(document.createElement("span"), { className: "hint", textContent: "Wrong address? Also on the photo:" });
     el.append(label, ...alts.map((a) => {
       const b = Object.assign(document.createElement("button"), { type: "button", className: "chip" });
-      b.textContent = [a.name, a.line1, a.city].filter(Boolean).join(", ");
+      b.textContent = a.label;
       b.addEventListener("click", async () => {
-        const lines = [a.name, a.line1, a.line2, `${a.city}, ${a.state} ${a.postal_code}`].filter(Boolean).join("\n");
+        const box2 = box.querySelector("[data-capture-text]");
+        const current = box2.value;
+        box2.value = a.text;
         status.textContent = "Reading…";
-        try { fill(form, await post("/api/parse-address", new URLSearchParams({ text: lines })), status); el.hidden = true; }
-        catch (e) { status.textContent = e.message; status.classList.add("text-warn"); }
+        try {
+          const data = await post("/api/parse-address", new URLSearchParams({ text: a.text }));
+          fill(form, data, status);
+          // the one it replaced becomes the choice, so you can switch back
+          showAlternatives(box, form, status, [{ label: b.dataset.prev || "the previous address", text: current }]);
+        } catch (e) { status.textContent = e.message; status.classList.add("text-warn"); }
       });
+      b.dataset.prev = [form.querySelector('[name="mailing_name"]')?.value, form.querySelector('[name="line1"]')?.value].filter(Boolean).join(", ");
       return b;
     }));
     el.hidden = false;

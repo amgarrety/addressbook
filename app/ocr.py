@@ -96,7 +96,13 @@ def _vision_client() -> httpx.Client:
 
 
 def vision_text(data: bytes, client: httpx.Client | None = None) -> str | None:
-    """The photo's text from Google, or None when Google isn't available (no key, cap reached, an error)."""
+    ann = vision_annotation(data, client)
+    return None if ann is None else (ann.get("text") or "").strip()
+
+
+def vision_annotation(data: bytes, client: httpx.Client | None = None) -> dict | None:
+    """Google's reading of the photo (fullTextAnnotation: text plus where each word is), or None when
+    Google isn't available (no key, cap reached, an error)."""
     if not VISION_KEY or vision_used_this_month() >= VISION_MONTHLY_LIMIT:
         return None
     body = {"requests": [{"image": {"content": base64.b64encode(_jpeg_for_vision(data)).decode()},
@@ -123,17 +129,87 @@ def vision_text(data: bytes, client: httpx.Client | None = None) -> str | None:
         return None
     with get_db() as db:
         meta_set(db, "google_vision_error", "")
-    return ((res["responses"][0].get("fullTextAnnotation") or {}).get("text") or "").strip()
+    return res["responses"][0].get("fullTextAnnotation") or {}
+
+
+# ---------- layout: which text belongs together on the envelope ----------
+
+def _box(b: dict) -> tuple[float, float, float, float]:
+    v = [(p.get("x", 0), p.get("y", 0)) for p in (b.get("boundingBox") or {}).get("vertices", [])] or [(0, 0)]
+    xs, ys = [p[0] for p in v], [p[1] for p in v]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _height(b: dict) -> float:
+    """Text height of a word: the box's left edge (vertex 0 to 3), which holds even when the photo is turned."""
+    v = (b.get("boundingBox") or {}).get("vertices", [])
+    if len(v) < 4:
+        return 0
+    return ((v[3].get("x", 0) - v[0].get("x", 0)) ** 2 + (v[3].get("y", 0) - v[0].get("y", 0)) ** 2) ** 0.5
+
+
+def _block_text(block: dict) -> tuple[str, list[float]]:
+    out, heights = "", []
+    for para in block.get("paragraphs", []):
+        for word in para.get("words", []):
+            heights.append(_height(word))
+            for sym in word.get("symbols", []):
+                out += sym.get("text", "")
+                brk = ((sym.get("property") or {}).get("detectedBreak") or {}).get("type")
+                if brk in ("SPACE", "SURE_SPACE"):
+                    out += " "
+                elif brk in ("EOL_SURE_SPACE", "LINE_BREAK"):
+                    out += "\n"
+        if not out.endswith("\n"):
+            out += "\n"
+    return out, heights
+
+
+def regions(ann: dict) -> list[dict]:
+    """Groups of text that sit together on the envelope (a return label, the addressee), top to bottom,
+    each with its text and the median height of its letters."""
+    blocks = []
+    for page in ann.get("pages", []):
+        for b in page.get("blocks", []):
+            text, heights = _block_text(b)
+            if text.strip():
+                x0, y0, x1, y1 = _box(b)
+                blocks.append({"text": text, "heights": heights, "box": [x0, y0, x1, y1]})
+    blocks.sort(key=lambda b: b["box"][1])
+    groups: list[dict] = []
+    for b in blocks:
+        h = sorted(b["heights"])[len(b["heights"]) // 2] if b["heights"] else 0
+        for g in groups:
+            gx0, gy0, gx1, gy1 = g["box"]
+            x0, y0, x1, y1 = b["box"]
+            near = y0 - gy1 < 1.6 * max(h, g["size"]) and x0 < gx1 and x1 > gx0
+            similar = not g["size"] or not h or 0.5 < h / g["size"] < 2
+            if near and similar:
+                g["text"] += b["text"]
+                g["heights"] += b["heights"]
+                g["box"] = [min(gx0, x0), min(gy0, y0), max(gx1, x1), max(gy1, y1)]
+                g["size"] = sorted(g["heights"])[len(g["heights"]) // 2]
+                break
+        else:
+            groups.append({"text": b["text"], "heights": list(b["heights"]), "box": list(b["box"]), "size": h})
+    return [{"text": g["text"].strip(), "size": g["size"], "box": g["box"]} for g in groups]
 
 
 def read_address(data: bytes) -> dict:
-    text = vision_text(data)
-    if text is not None:
-        found = parse_all(text)
+    ann = vision_annotation(data)
+    if ann is not None:
+        text = (ann.get("text") or "").strip()
+        found = []
+        for reg in regions(ann):
+            r = parse(reg["text"])
+            if r["found"]:
+                found.append(dict(r, text=reg["text"], size=reg["size"]))
+        if not found:   # layout didn't separate them: read the whole text
+            found = [dict(r, text=text, size=0) for r in parse_all(text)]
         result = dict(found[0])
         result["alternatives"] = found[1:]
-        result["text"] = text
         result["engine"] = "google"
+        result["full_text"] = text
         return result
     result = _tesseract(data)
     result["engine"] = "tesseract"

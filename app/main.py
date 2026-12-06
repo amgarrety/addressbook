@@ -790,6 +790,25 @@ async def api_parse_address(request: Request):
     return await run_in_threadpool(check.enrich, parsed)
 
 
+def pick_address(parsed: dict) -> dict:
+    """An envelope holds two addresses: a small return label and the addressee, written larger. Skip any
+    already on file (your own, whichever side it's on), then take the one in the largest writing."""
+    options = [parsed] + parsed.pop("alternatives", [])
+    if len(options) > 1:
+        with get_db() as db:
+            saved = [dict(a) for a in db.execute("SELECT line1, city, postal_code FROM addresses WHERE is_current = 1")]
+        fresh = [o for o in options if not any(importer.same_address(o, s) for s in saved)] or options
+        pick = max(fresh, key=lambda o: o.get("size") or 0)
+        others = [o for o in options if o is not pick]
+        parsed = dict(pick, engine=parsed.get("engine"), full_text=parsed.get("full_text"),
+                      alternatives=[{"label": ", ".join(x for x in (o.get("name"), o["line1"], o["city"]) if x),
+                                     "text": o.get("text") or "\n".join(x for x in (
+                                         o.get("name"), o["line1"], o.get("line2"),
+                                         f"{o['city']}, {o['state']} {o['postal_code']}") if x)} for o in others])
+    parsed.pop("size", None)
+    return parsed
+
+
 @app.post("/api/scan-address")
 async def api_scan_address(request: Request):
     form = await request.form()
@@ -803,17 +822,7 @@ async def api_scan_address(request: Request):
         parsed = await run_in_threadpool(ocr.read_address, data)
     except ocr.OCRError as e:
         return JSONResponse({"error": str(e)}, status_code=422)
-    # An envelope holds two addresses. Prefer one that isn't already on file (yours, as the recipient).
-    options = [parsed] + parsed.pop("alternatives", [])
-    if len(options) > 1:
-        with get_db() as db:
-            saved = [dict(a) for a in db.execute("SELECT line1, city, postal_code FROM addresses WHERE is_current = 1")]
-        fresh = [o for o in options if not any(importer.same_address(o, s) for s in saved)]
-        pick = (fresh or options)[0]
-        others = [o for o in options if o is not pick]
-        parsed = dict(pick, text=parsed.get("text", ""), engine=parsed.get("engine"),
-                      alternatives=[{k: o[k] for k in ("name", "line1", "line2", "city", "state", "postal_code")}
-                                    for o in others])
+    parsed = pick_address(parsed)
     return await run_in_threadpool(check.enrich, parsed)
 
 

@@ -9,7 +9,7 @@ import usaddress
 
 from . import names as label_names
 
-STATE_ZIP = re.compile(r"\b([A-Za-z]{2})\.?,?\s+(\d{5})(?:[-\s]?(\d{4}))?\b")  # "PA 17402", "PA, 17402"
+STATE_ZIP = re.compile(r"\b([A-Za-z]{2})\.?,?\s*(\d{5})(?:[-\s]?(\d{4}))?\b")  # "PA 17402", "PA, 17402"
 STATES = set("""AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM
 NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY PR VI GU AS MP AA AE AP""".split())
 KEEP_UPPER = {"N", "S", "E", "W", "NE", "NW", "SE", "SW", "PO", "II", "III", "IV", "USA", "RR", "HC", "APO", "FPO", "DPO"}
